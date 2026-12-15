@@ -13,6 +13,13 @@ import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
+import {
+  encodeSharePayload,
+  decodeSharePayload,
+  extractUsedCustomLibraryText,
+  buildShareUrl,
+  parseShareLocation
+} from './share-link.js';
 
 function autoCreateInitialProbes(nodeNames) {
   const maxProbes = Math.min(4, nodeNames.length);
@@ -1702,9 +1709,190 @@ function bootWebSpiceApp() {
   buildComponentPalette();
   loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, false);
   resizeCanvases();
-  loadPreset('rc_lowpass');
+  loadFromCurrentUrlLocation().then(loaded => {
+    if (!loaded) loadPreset('rc_lowpass');
+  });
 }
 
+// --- Enlace URL compartible para Altium / GitHub Pages ---
+const SHARE_BASE_KEY = 'webspice_share_base_url';
+const getDefaultBaseUrl = () => `${window.location.origin}${window.location.pathname}`;
+
+function captureSimSettings() {
+  return {
+    type: document.getElementById('simAnalysisType').value,
+    tranStop: document.getElementById('tranStop').value,
+    tranStep: document.getElementById('tranStep').value,
+    tranMethod: document.getElementById('tranMethod').value,
+    acStart: document.getElementById('acStart').value,
+    acStop: document.getElementById('acStop').value,
+    acPoints: document.getElementById('acPoints').value,
+    dcSource: document.getElementById('dcSource').value,
+    dcStart: document.getElementById('dcStart').value,
+    dcStop: document.getElementById('dcStop').value,
+    dcStep: document.getElementById('dcStep').value,
+    ambientTemp: document.getElementById('simAmbientTemp').value
+  };
+}
+
+function applySimSettings(sim = {}) {
+  if (sim.type) document.getElementById('simAnalysisType').value = sim.type;
+  if (sim.tranStop) document.getElementById('tranStop').value = sim.tranStop;
+  if (sim.tranStep) document.getElementById('tranStep').value = sim.tranStep;
+  if (sim.tranMethod) document.getElementById('tranMethod').value = sim.tranMethod;
+  if (sim.acStart) document.getElementById('acStart').value = sim.acStart;
+  if (sim.acStop) document.getElementById('acStop').value = sim.acStop;
+  if (sim.acPoints) document.getElementById('acPoints').value = sim.acPoints;
+  if (sim.dcSource) document.getElementById('dcSource').value = sim.dcSource;
+  if (sim.dcStart !== undefined) document.getElementById('dcStart').value = sim.dcStart;
+  if (sim.dcStop !== undefined) document.getElementById('dcStop').value = sim.dcStop;
+  if (sim.dcStep !== undefined) document.getElementById('dcStep').value = sim.dcStep;
+  if (sim.ambientTemp !== undefined) {
+    document.getElementById('simAmbientTemp').value = sim.ambientTemp;
+    APP.ambientTemp = getAmbientTempC();
+  }
+  updateSimParamVisibility();
+}
+
+function showSharedBanner(title) {
+  const banner = document.getElementById('sharedTitleBanner');
+  if (!title) {
+    banner.classList.add('hidden');
+    banner.classList.remove('flex');
+    return;
+  }
+  document.getElementById('sharedTitleText').textContent = title;
+  banner.classList.remove('hidden');
+  banner.classList.add('flex');
+}
+
+document.getElementById('btnCloseSharedBanner')?.addEventListener('click', () => showSharedBanner(''));
+
+async function loadFromCurrentUrlLocation() {
+  const parsedLoc = parseShareLocation({
+    hash: window.location.hash,
+    search: window.location.search
+  });
+  if (!parsedLoc) return false;
+
+  if (parsedLoc.kind === 'preset' && PRESET_CIRCUITS[parsedLoc.preset]) {
+    document.getElementById('presetSelect').value = parsedLoc.preset;
+    loadPreset(parsedLoc.preset);
+    if (parsedLoc.view) setViewMode(parsedLoc.view);
+    if (parsedLoc.title) showSharedBanner(parsedLoc.title);
+    return true;
+  }
+
+  if (parsedLoc.kind === 'circuit') {
+    try {
+      const payload = await decodeSharePayload(parsedLoc.token);
+      if (!Array.isArray(payload.components)) throw new Error('Circuito inválido');
+      if (payload.lib && payload.lib.trim()) {
+        const curLib = document.getElementById('spiceLibraryEditor').value.trim();
+        loadAndApplyLibraryText(curLib ? `${curLib}\n${payload.lib}` : payload.lib, false);
+      }
+      APP.components = payload.components;
+      APP.wires = payload.wires || [];
+      APP.probes = payload.probes || [];
+      APP.selectedId = null;
+      APP.selectedType = null;
+      APP.simResult = null;
+      if (payload.sim) applySimSettings(payload.sim);
+      if (payload.view) setViewMode(payload.view);
+      showSharedBanner(payload.title || '');
+      renderPropertyInspector();
+      updateTopologyAndNetlist();
+      updateChannelChips();
+      fitSchematicToView();
+      runSpiceSimulation();
+      showToast(payload.title ? `Circuito cargado: ${payload.title}` : 'Circuito cargado desde enlace');
+      return true;
+    } catch (err) {
+      showToast(`No se pudo abrir el enlace: ${err.message}`, true);
+      return false;
+    }
+  }
+  return false;
+}
+
+const shareModal = document.getElementById('shareModal');
+let lastGeneratedShareUrl = '';
+
+async function refreshShareModalUrl() {
+  const title = document.getElementById('shareTitleInput').value.trim();
+  const view = document.getElementById('shareViewSelect').value;
+  const baseInput = document.getElementById('shareBaseUrlInput');
+  const baseUrl = (baseInput.value || getDefaultBaseUrl()).trim();
+  const customLib = extractUsedCustomLibraryText(
+    APP.components,
+    APP.spiceModels,
+    APP.spiceSubckts,
+    DEFAULT_SPICE_LIBRARY
+  );
+  const payload = {
+    v: 1,
+    view,
+    sim: captureSimSettings(),
+    components: APP.components,
+    wires: APP.wires,
+    probes: APP.probes
+  };
+  if (title) payload.title = title;
+  if (customLib) payload.lib = customLib;
+
+  const token = await encodeSharePayload(payload);
+  lastGeneratedShareUrl = buildShareUrl(baseUrl, token);
+  document.getElementById('shareUrlOutput').value = lastGeneratedShareUrl;
+  const modCount = customLib ? customLib.split(/\r?\n/).filter(l => /^\.(MODEL|SUBCKT)\b/i.test(l.trim())).length : 0;
+  document.getElementById('shareUrlInfo').textContent = `${lastGeneratedShareUrl.length} chars${modCount ? ` · ${modCount} modelo(s) custom` : ''}`;
+}
+
+function openShareModal() {
+  ioModal.classList.add('hidden');
+  ioModal.classList.remove('flex');
+  const savedBase = localStorage.getItem(SHARE_BASE_KEY);
+  document.getElementById('shareBaseUrlInput').value = savedBase || getDefaultBaseUrl();
+  shareModal.classList.remove('hidden');
+  shareModal.classList.add('flex');
+  refreshShareModalUrl();
+}
+
+document.getElementById('btnShareAltium')?.addEventListener('click', openShareModal);
+document.getElementById('btnIoOpenShare')?.addEventListener('click', openShareModal);
+document.getElementById('btnCloseShareModal')?.addEventListener('click', () => {
+  shareModal.classList.add('hidden');
+  shareModal.classList.remove('flex');
+});
+document.getElementById('shareTitleInput')?.addEventListener('input', refreshShareModalUrl);
+document.getElementById('shareViewSelect')?.addEventListener('change', refreshShareModalUrl);
+document.getElementById('shareBaseUrlInput')?.addEventListener('input', e => {
+  const val = e.target.value.trim();
+  if (val) localStorage.setItem(SHARE_BASE_KEY, val);
+  else localStorage.removeItem(SHARE_BASE_KEY);
+  refreshShareModalUrl();
+});
+document.getElementById('btnResetShareBase')?.addEventListener('click', () => {
+  localStorage.removeItem(SHARE_BASE_KEY);
+  document.getElementById('shareBaseUrlInput').value = getDefaultBaseUrl();
+  refreshShareModalUrl();
+});
+document.getElementById('btnCopyShareUrl')?.addEventListener('click', async () => {
+  await refreshShareModalUrl();
+  try {
+    await navigator.clipboard.writeText(lastGeneratedShareUrl);
+  } catch {
+    const area = document.getElementById('shareUrlOutput');
+    area.select();
+    document.execCommand('copy');
+  }
+  showToast(`URL copiada (${lastGeneratedShareUrl.length} chars) lista para Altium`);
+});
+document.getElementById('btnOpenSharePreview')?.addEventListener('click', async () => {
+  await refreshShareModalUrl();
+  window.open(lastGeneratedShareUrl, '_blank');
+});
+
+window.addEventListener('hashchange', loadFromCurrentUrlLocation);
 window.addEventListener('resize', resizeCanvases);
 if (document.readyState === 'complete') {
   bootWebSpiceApp();
