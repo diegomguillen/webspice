@@ -8,11 +8,33 @@ import { APP } from './state.js';
 export const scopeCanvas = document.getElementById('scopeCanvas');
 export const scopeCtx = scopeCanvas.getContext('2d');
 
+export function sampleTraceAtX(xArr, arr, xVal, isLogX = false) {
+  if (!Array.isArray(xArr) || !Array.isArray(arr) || xArr.length === 0 || arr.length === 0) return null;
+  if (xArr.length === 1 || xVal <= xArr[0]) return { x: xArr[0], y: arr[0], idx: 0 };
+  const last = Math.min(xArr.length, arr.length) - 1;
+  if (xVal >= xArr[last]) return { x: xArr[last], y: arr[last], idx: last };
+  for (let i = 0; i < last; i++) {
+    const x0 = xArr[i];
+    const x1 = xArr[i + 1];
+    if (xVal >= x0 && xVal <= x1) {
+      let f = 0;
+      if (isLogX && x0 > 0 && x1 > x0 && xVal > 0) {
+        f = (Math.log10(xVal) - Math.log10(x0)) / (Math.log10(x1) - Math.log10(x0));
+      } else if (x1 !== x0) {
+        f = (xVal - x0) / (x1 - x0);
+      }
+      return { x: xVal, y: arr[i] + f * (arr[i + 1] - arr[i]), idx: f < 0.5 ? i : i + 1 };
+    }
+  }
+  return { x: xArr[last], y: arr[last], idx: last };
+}
+
 export function renderOscilloscope() {
   const rect = scopeCanvas.getBoundingClientRect();
   const w = rect.width;
   const h = rect.height;
   scopeCtx.clearRect(0, 0, w, h);
+  APP.scope._noteHitRects = [];
 
   const overlay = document.getElementById('scopeEmptyOverlay');
   const activeProbes = APP.probes.filter(p => p.visible);
@@ -166,6 +188,94 @@ export function renderOscilloscope() {
   const idx1 = Math.max(0, Math.min(xArr.length - 1, Math.round(iStart + APP.scope.cursor1 * (iEnd - iStart))));
   const idx2 = Math.max(0, Math.min(xArr.length - 1, Math.round(iStart + APP.scope.cursor2 * (iEnd - iStart))));
 
+  // Notas ancladas a trazas del osciloscopio
+  if (APP.showScopeNotes !== false && Array.isArray(APP.scopeNotes) && APP.scopeNotes.length > 0 && xArr.length > 0) {
+    const mapXVal = xv => {
+      if (xArr.length <= 1) return padL;
+      if (isLogX) {
+        const lMin = Math.log10(Math.max(1e-12, xArr[iStart]));
+        const lMax = Math.log10(Math.max(1e-12, xArr[iEnd]));
+        const frac = (Math.log10(Math.max(1e-12, xv)) - lMin) / (lMax - lMin || 1);
+        return padL + frac * plotW;
+      }
+      const xMinV = xArr[iStart];
+      const xMaxV = xArr[iEnd];
+      return padL + ((xv - xMinV) / ((xMaxV - xMinV) || 1)) * plotW;
+    };
+
+    for (const sNote of APP.scopeNotes) {
+      if (sNote.visible === false) continue;
+      const pr = activeProbes.find(p => p.id === sNote.probeId) ||
+        activeProbes.find(p => getTraceKey(p) === sNote.traceKey);
+      if (!pr) continue;
+      const tKey = getTraceKey(pr);
+      const arr = APP.simResult.traces[tKey];
+      if (!arr || arr.length === 0) continue;
+      const sample = sampleTraceAtX(xArr, arr, Number(sNote.xVal), isLogX);
+      if (!sample || !Number.isFinite(sample.y)) continue;
+      if (sample.x < xArr[iStart] || sample.x > xArr[iEnd]) continue;
+
+      const px = mapXVal(sample.x);
+      const py = mapY(sample.y);
+      const col = sNote.color || pr.color || '#fde047';
+      const isSel = APP.selectedType === 'scopeNote' && APP.selectedId === sNote.id;
+
+      const lines = String(sNote.text || 'Nota').split(/\r?\n/);
+      scopeCtx.save();
+      scopeCtx.font = '500 10.5px "Inter", system-ui, sans-serif';
+      let maxW = 54;
+      for (const ln of lines) {
+        const lw = scopeCtx.measureText(ln || ' ').width;
+        if (lw > maxW) maxW = lw;
+      }
+      const boxW = Math.min(220, maxW + 16);
+      const lineH = 13;
+      const boxH = Math.max(22, lines.length * lineH + 10);
+
+      let bx = px + 14;
+      if (bx + boxW > padL + plotW - 4) bx = px - boxW - 14;
+      bx = Math.max(padL + 2, Math.min(padL + plotW - boxW - 2, bx));
+      let by = py - boxH - 12;
+      if (by < padT + 2) by = py + 14;
+      by = Math.max(padT + 2, Math.min(padT + plotH - boxH - 2, by));
+
+      scopeCtx.strokeStyle = col;
+      scopeCtx.lineWidth = 1.2;
+      scopeCtx.setLineDash([3, 2]);
+      scopeCtx.beginPath();
+      scopeCtx.moveTo(px, py);
+      scopeCtx.lineTo(bx + (bx > px ? 4 : boxW - 4), by + (by < py ? boxH : 0));
+      scopeCtx.stroke();
+      scopeCtx.setLineDash([]);
+
+      scopeCtx.fillStyle = col;
+      scopeCtx.strokeStyle = isSel ? '#ffffff' : '#06090f';
+      scopeCtx.lineWidth = isSel ? 2 : 1.5;
+      scopeCtx.beginPath();
+      scopeCtx.arc(px, py, isSel ? 5 : 4, 0, Math.PI * 2);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+
+      scopeCtx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      scopeCtx.strokeStyle = isSel ? '#ffffff' : col;
+      scopeCtx.lineWidth = isSel ? 1.8 : 1.1;
+      scopeCtx.beginPath();
+      scopeCtx.roundRect(bx, by, boxW, boxH, 5);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+
+      scopeCtx.fillStyle = '#f8fafc';
+      lines.forEach((ln, idx) => {
+        scopeCtx.fillText(ln, bx + 8, by + 14 + idx * lineH, boxW - 14);
+      });
+      scopeCtx.restore();
+
+      APP.scope._noteHitRects.push({
+        id: sNote.id, x: bx, y: by, w: boxW, h: boxH, anchorX: px, anchorY: py
+      });
+    }
+  }
+
   if (showCursors && xArr.length > 1) {
     const cx1 = padL + APP.scope.cursor1 * plotW;
     const cx2 = padL + APP.scope.cursor2 * plotW;
@@ -287,6 +397,94 @@ export function renderOscilloscope() {
       });
     }
     scopeCtx.restore();
+  }
+
+  // Notas ancladas a trazas del osciloscopio
+  if (APP.showScopeNotes !== false && Array.isArray(APP.scopeNotes) && APP.scopeNotes.length > 0 && xArr.length > 0) {
+    const mapXVal = xv => {
+      if (xArr.length <= 1) return padL;
+      if (isLogX) {
+        const lMin = Math.log10(Math.max(1e-12, xArr[iStart]));
+        const lMax = Math.log10(Math.max(1e-12, xArr[iEnd]));
+        const frac = (Math.log10(Math.max(1e-12, xv)) - lMin) / (lMax - lMin || 1);
+        return padL + frac * plotW;
+      }
+      const xMinV = xArr[iStart];
+      const xMaxV = xArr[iEnd];
+      return padL + ((xv - xMinV) / ((xMaxV - xMinV) || 1)) * plotW;
+    };
+
+    for (const sNote of APP.scopeNotes) {
+      if (sNote.visible === false) continue;
+      const pr = activeProbes.find(p => p.id === sNote.probeId) ||
+        activeProbes.find(p => getTraceKey(p) === sNote.traceKey);
+      if (!pr) continue;
+      const tKey = getTraceKey(pr);
+      const arr = APP.simResult.traces[tKey];
+      if (!arr || arr.length === 0) continue;
+      const sample = sampleTraceAtX(xArr, arr, Number(sNote.xVal), isLogX);
+      if (!sample || !Number.isFinite(sample.y)) continue;
+      if (sample.x < xArr[iStart] || sample.x > xArr[iEnd]) continue;
+
+      const px = mapXVal(sample.x);
+      const py = mapY(sample.y);
+      const col = sNote.color || pr.color || '#fde047';
+      const isSel = APP.selectedType === 'scopeNote' && APP.selectedId === sNote.id;
+
+      const lines = String(sNote.text || 'Nota').split(/\r?\n/);
+      scopeCtx.save();
+      scopeCtx.font = '500 10.5px "Inter", system-ui, sans-serif';
+      let maxW = 54;
+      for (const ln of lines) {
+        const lw = scopeCtx.measureText(ln || ' ').width;
+        if (lw > maxW) maxW = lw;
+      }
+      const boxW = Math.min(220, maxW + 16);
+      const lineH = 13;
+      const boxH = Math.max(22, lines.length * lineH + 10);
+
+      let bx = px + 14;
+      if (bx + boxW > padL + plotW - 4) bx = px - boxW - 14;
+      bx = Math.max(padL + 2, Math.min(padL + plotW - boxW - 2, bx));
+      let by = py - boxH - 12;
+      if (by < padT + 2) by = py + 14;
+      by = Math.max(padT + 2, Math.min(padT + plotH - boxH - 2, by));
+
+      scopeCtx.strokeStyle = col;
+      scopeCtx.lineWidth = 1.2;
+      scopeCtx.setLineDash([3, 2]);
+      scopeCtx.beginPath();
+      scopeCtx.moveTo(px, py);
+      scopeCtx.lineTo(bx + (bx > px ? 4 : boxW - 4), by + (by < py ? boxH : 0));
+      scopeCtx.stroke();
+      scopeCtx.setLineDash([]);
+
+      scopeCtx.fillStyle = col;
+      scopeCtx.strokeStyle = isSel ? '#ffffff' : '#06090f';
+      scopeCtx.lineWidth = isSel ? 2 : 1.5;
+      scopeCtx.beginPath();
+      scopeCtx.arc(px, py, isSel ? 5 : 4, 0, Math.PI * 2);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+
+      scopeCtx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      scopeCtx.strokeStyle = isSel ? '#ffffff' : col;
+      scopeCtx.lineWidth = isSel ? 1.8 : 1.1;
+      scopeCtx.beginPath();
+      scopeCtx.roundRect(bx, by, boxW, boxH, 5);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+
+      scopeCtx.fillStyle = '#f8fafc';
+      lines.forEach((ln, idx) => {
+        scopeCtx.fillText(ln, bx + 8, by + 14 + idx * lineH, boxW - 14);
+      });
+      scopeCtx.restore();
+
+      APP.scope._noteHitRects.push({
+        id: sNote.id, x: bx, y: by, w: boxW, h: boxH, anchorX: px, anchorY: py
+      });
+    }
   }
 
   if (showCursors && xArr.length > 1) {

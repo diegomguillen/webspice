@@ -47,6 +47,23 @@ async function readAllStream(stream) {
 }
 
 /**
+ * Construye el payload compartible para enlaces Altium excluyendo notas de esquema y osciloscopio.
+ */
+export function buildSharePayload({ view, sim, components, wires, probes, title, customLib }) {
+  const payload = {
+    v: 1,
+    view,
+    sim,
+    components,
+    wires,
+    probes
+  };
+  if (title) payload.title = title;
+  if (customLib) payload.lib = customLib;
+  return payload;
+}
+
+/**
  * Serializa y comprime un payload JSON a un token compacto Base64URL (`z.` deflate-raw o `j.` JSON).
  */
 export async function encodeSharePayload(payload) {

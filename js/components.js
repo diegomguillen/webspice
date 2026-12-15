@@ -7,7 +7,7 @@ import { APP } from './state.js';
 
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
-  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, SUBCKT: 55, ELOAD: 40,
+  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40,
   V: 0, V1P: 0, I: 0, C: 45
 };
 
@@ -24,9 +24,11 @@ export const PACKAGE_THERMAL_PRESETS = {
   SMC: { label: 'SMC / DO-214AB (55 °C/W)', rthJa: 55, tauTh: 25 },
   DO_41: { label: 'Axial DO-41 (50 °C/W)', rthJa: 50, tauTh: 18 },
   TO_92: { label: 'TO-92 (160 °C/W)', rthJa: 160, tauTh: 8 },
-  TO_220_AIR: { label: 'TO-220 al aire (62 °C/W)', rthJa: 62, tauTh: 45 },
+  TO_220_AIR: { label: 'TO-220 al aire (65 °C/W)', rthJa: 65, tauTh: 45 },
   TO_220_HS: { label: 'TO-220 + Disipador (15 °C/W)', rthJa: 15, tauTh: 90 },
   TO_247_HS: { label: 'TO-247 + Disipador (10 °C/W)', rthJa: 10, tauTh: 120 },
+  DPAK_3: { label: 'DPAK-3 PCB (92 °C/W)', rthJa: 92, tauTh: 15 },
+  D2PAK_3: { label: 'D2PAK-3 PCB Cobre (45 °C/W)', rthJa: 45, tauTh: 30 },
   EL_8X11: { label: 'Electrolítico Ø8×11 (65 °C/W)', rthJa: 65, tauTh: 60 },
   EL_12X20: { label: 'Electrolítico Ø12.5×20 (35 °C/W)', rthJa: 35, tauTh: 110 },
   XFMR_PCB: { label: 'Transformador PCB ~10VA (28 °C/W)', rthJa: 28, tauTh: 150 },
@@ -285,6 +287,35 @@ export const COMPONENT_DEFS = {
       rout: '50'
     }
   },
+  VREG: {
+    label: 'Regulador Lineal (78xx / LDO)',
+    short: '78xx',
+    prefix: 'U',
+    category: 'Activos',
+    color: '#06b6d4',
+    pins: [
+      { name: 'IN', x: -40, y: 0 },
+      { name: 'GND', x: 0, y: 40 },
+      { name: 'OUT', x: 40, y: 0 }
+    ],
+    defaultProps: {
+      model: 'MC7805C',
+      vOut: '5.0',
+      vDrop: '2.0',
+      rOut: '5m',
+      iq: '3.2m',
+      psrrDb: '83',
+      fPsrr: '1k',
+      iPeak: '2.2',
+      iSc: '0.6',
+      tcVo: '-0.3m',
+      tjMax: '150',
+      thermalShutdown: true,
+      pkg: 'TO_220_AIR',
+      rthJa: '65',
+      tauTh: '0'
+    }
+  },
   SW: {
     label: 'Interruptor (Switch)',
     short: 'SW',
@@ -414,4 +445,17 @@ export const DEFAULT_SPICE_LIBRARY = `* Librería Estándar WebSPICE (.MODEL)
 .MODEL LM358 OPAMP5(GAIN=100k GBW=1Meg SR=0.3Meg VOS=2m IBIAS=45n VOHDROP=1.5 VOLDROP=0.02 VCMMAXDROP=1.5 VCMMINDROP=0 ROUT=50)
 .MODEL LM324 OPAMP5(GAIN=100k GBW=1.2Meg SR=0.5Meg VOS=2m IBIAS=45n VOHDROP=1.5 VOLDROP=0.02 VCMMAXDROP=1.5 VCMMINDROP=0 ROUT=50)
 .MODEL MCP6002 OPAMP5(GAIN=100k GBW=1Meg SR=0.6Meg VOS=4.5m IBIAS=1p VOHDROP=0.025 VOLDROP=0.025 VCMMAXDROP=-0.3 VCMMINDROP=-0.3 ROUT=100)
-.MODEL TL072_5P OPAMP5(GAIN=200k GBW=3Meg SR=13Meg VOS=3m IBIAS=65p VOHDROP=1.5 VOLDROP=1.5 VCMMAXDROP=1.5 VCMMINDROP=3.0 ROUT=50)`;
+.MODEL TL072_5P OPAMP5(GAIN=200k GBW=3Meg SR=13Meg VOS=3m IBIAS=65p VOHDROP=1.5 VOLDROP=1.5 VCMMAXDROP=1.5 VCMMINDROP=3.0 ROUT=50)
+
+* Reguladores Lineales de Tensión (Serie MC78xx y LDOs)
+.MODEL MC7805C VREG(VOUT=5.0 VDROP=2.0 ROUT=5m IQ=3.2m PSRR=83 FPSRR=1k IPEAK=2.2 ISC=0.6 TCVO=-0.3m TJMAX=150)
+.MODEL MC7805AB VREG(VOUT=5.0 VDROP=2.0 ROUT=3m IQ=3.2m PSRR=83 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-0.3m TJMAX=150)
+.MODEL MC7806C VREG(VOUT=6.0 VDROP=2.0 ROUT=5m IQ=3.3m PSRR=65 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-0.3m TJMAX=150)
+.MODEL MC7808C VREG(VOUT=8.0 VDROP=2.0 ROUT=6m IQ=3.3m PSRR=62 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-0.4m TJMAX=150)
+.MODEL MC7809C VREG(VOUT=9.0 VDROP=2.0 ROUT=6m IQ=3.4m PSRR=61 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-0.5m TJMAX=150)
+.MODEL MC7812C VREG(VOUT=12.0 VDROP=2.0 ROUT=8m IQ=3.4m PSRR=60 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-0.8m TJMAX=150)
+.MODEL MC7815C VREG(VOUT=15.0 VDROP=2.0 ROUT=9m IQ=3.5m PSRR=58 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-1.0m TJMAX=150)
+.MODEL MC7818C VREG(VOUT=18.0 VDROP=2.0 ROUT=10m IQ=3.5m PSRR=57 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-1.5m TJMAX=150)
+.MODEL MC7824C VREG(VOUT=24.0 VDROP=2.0 ROUT=12m IQ=3.6m PSRR=54 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-2.0m TJMAX=150)
+.MODEL LM1117_3V3 VREG(VOUT=3.3 VDROP=1.2 ROUT=15m IQ=5m PSRR=75 FPSRR=1k IPEAK=1.2 ISC=0.8 TCVO=-0.2m TJMAX=150)
+.MODEL LD2980_5V VREG(VOUT=5.0 VDROP=0.12 ROUT=0.35 IQ=0.5m PSRR=63 FPSRR=1k IPEAK=0.15 ISC=0.10 TCVO=-0.3m TJMAX=150)`;

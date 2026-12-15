@@ -365,5 +365,65 @@ export const PRESET_CIRCUITS = {
       { id: 'p2', x: 100, y: -20, kind: 'V', unit: 'V', nodeName: 'N005', color: '#10b981', label: 'Vout_LM358', visible: true },
       { id: 'p3', x: -120, y: -16, kind: 'I', unit: 'A', traceKey: 'I(Rshunt)', nodeName: 'Rshunt', compName: 'Rshunt', color: '#f59e0b', label: 'I(Rshunt)', visible: true }
     ]
+  },
+
+  regulador_7805_psrr: {
+    simType: 'TRAN',
+    tranStop: '25m',
+    tranStep: '50u',
+    acStart: '10',
+    acStop: '1Meg',
+    acPoints: '20',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '10', acMag: '1', sinOffset: '10', sinAmp: '2.5', sinFreq: '120' } },
+      { id: 'c2', type: 'VREG', name: 'U1', x: -20, y: -40, rotation: 0, props: { model: 'MC7805C', vOut: '5.0', vDrop: '2.0', rOut: '5m', iq: '3.2m', psrrDb: '83', fPsrr: '1k', iPeak: '2.2', iSc: '0.6', tcVo: '-0.3m', tjMax: '150', thermalShutdown: true, pkg: 'TO_220_AIR', rthJa: '65', tauTh: '0' } },
+      { id: 'c3', type: 'C', name: 'Cout', x: 60, y: 0, rotation: 90, props: { value: '100n', esr: '0.05' } },
+      { id: 'c4', type: 'R', name: 'Rload', x: 140, y: 0, rotation: 90, props: { value: '100' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: -20, y: 40, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 60, y: 60, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND', x: 140, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -60, y2: -40 },
+      { id: 'w2', x1: -20, y1: 0, x2: -20, y2: 20 },
+      { id: 'w3', x1: 20, y1: -40, x2: 140, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -100, y: -40, kind: 'V', unit: 'V', nodeName: 'N001', color: '#00e5ff', label: 'Vin_Rizado', visible: true },
+      { id: 'p2', x: 100, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#10b981', label: 'Vout_5V', visible: true },
+      { id: 'p3', x: -20, y: -60, kind: 'P', unit: 'W', traceKey: 'P(U1)', nodeName: 'U1', compName: 'U1', color: '#f43f5e', label: 'P(U1)', visible: true }
+    ]
+  },
+
+  coil_flyback_diode: {
+    simType: 'TRAN',
+    tranStop: '8m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'Vctrl', x: -200, y: 40, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '0', pulseV1: '0', pulseV2: '5', pulseFreq: '250', pulseDuty: '50' } },
+      { id: 'c2', type: 'R', name: 'Rb', x: -120, y: 0, rotation: 0, props: { value: '470' } },
+      { id: 'c3', type: 'NPN', name: 'Q1', x: -40, y: 0, rotation: 0, props: { model: '2N2222', bf: '200', is: '14.34f', vaf: '74' } },
+      { id: 'c4', type: 'L', name: 'L1', x: -20, y: -120, rotation: 90, props: { model: 'IND_10mH_FILT', value: '10m', esr: '20', isat: '5.0' } },
+      { id: 'c5', type: 'V1P', name: 'Vcc', x: -20, y: -220, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c6', type: 'SW', name: 'S_Diodo', x: 40, y: -160, rotation: 0, props: { state: 'CLOSED', rOn: '0.01', rOff: '300' } },
+      { id: 'c7', type: 'D', name: 'D1', x: 80, y: -100, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c8', type: 'GND', name: 'GND', x: -200, y: 100, rotation: 0, props: {} },
+      { id: 'c9', type: 'GND', name: 'GND', x: -20, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -200, y1: 0, x2: -160, y2: 0 },
+      { id: 'w2', x1: -20, y1: -200, x2: -20, y2: -160 },
+      { id: 'w3', x1: -20, y1: -160, x2: 0, y2: -160 },
+      { id: 'w4', x1: 80, y1: -160, x2: 80, y2: -140 },
+      { id: 'w5', x1: -20, y1: -80, x2: -20, y2: -60 },
+      { id: 'w6', x1: -20, y1: -60, x2: -20, y2: -40 },
+      { id: 'w7', x1: -20, y1: -60, x2: 80, y2: -60 }
+    ],
+    probes: [
+      { id: 'p1', x: -20, y: -60, kind: 'V', unit: 'V', nodeName: 'N003', color: '#00e5ff', label: 'V_Colector', visible: true },
+      { id: 'p2', x: -20, y: -120, kind: 'I', unit: 'A', traceKey: 'I(L1)', nodeName: 'L1', compName: 'L1', color: '#f59e0b', label: 'I(L1)', visible: true },
+      { id: 'p3', x: 80, y: -100, kind: 'I', unit: 'A', traceKey: 'I(D1)', nodeName: 'D1', compName: 'D1', color: '#10b981', label: 'I(D1)', visible: true }
+    ]
   }
 };

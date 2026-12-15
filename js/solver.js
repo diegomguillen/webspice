@@ -314,6 +314,56 @@ function evalOpamp5Stage(el, vP, vM, vSupP, vSupM, dt, isDC) {
   return cmAtten * vLinearSat + (1 - cmAtten) * vLo;
 }
 
+const softMin = (a, b, k = 0.04) => 0.5 * (a + b - Math.sqrt((a - b) * (a - b) + k * k));
+const softMax = (a, b, k = 0.015) => 0.5 * (a + b + Math.sqrt((a - b) * (a - b) + k * k));
+
+export function evalVregTarget(el, vIn, vGnd, vOut, iOut, ambientTempC = 27, isDC = true) {
+  const vInGnd = vIn - vGnd;
+  const tAmb = ambientTempC !== null ? ambientTempC : 27;
+  const tau = el.tauTh || 0;
+  const rth = el.rthJa ?? DEFAULT_RTH_JA.VREG ?? 65;
+  const tEff = (!isDC && tau > 0 && Number.isFinite(el.tJunction)) ? el.tJunction : tAmb;
+
+  const psrrLin = Math.pow(10, -(el.psrrDb ?? 83) / 20);
+  const vRefTest = (el.vOut || 5) + Math.max(2, (el.vDrop || 2) + 1);
+  const lineOffset = psrrLin * (vInGnd - vRefTest);
+  const tempShift = (el.tcVo || 0) * (tEff - 25);
+  const vRegIdeal = Math.max(0, (el.vOut || 5) + tempShift + lineOffset);
+
+  const iNom = Math.max(0.05, (el.iPeak || 2.2) * 0.45);
+  const iPos = softMax(iOut, 0, 0.005);
+  const vDropEff = (el.vDrop || 2.0) * (0.55 + 0.45 * Math.min(1.8, iPos / iNom));
+  const vDropCap = softMax(vInGnd - vDropEff, 0, 0.01);
+  const vAfterDrop = softMin(vRegIdeal, vDropCap, 0.02);
+
+  const dv = Math.max(0, vIn - vOut);
+  const wSoa = 0.5 * (1 + Math.tanh((dv - 20) / 7));
+  const iPeak = Math.max(0.01, el.iPeak || 2.2);
+  const iSc = Math.min(iPeak, Math.max(0.002, el.iSc ?? 0.6));
+  const iLimElec = iPeak - (iPeak - iSc) * wSoa;
+
+  let thScale = 1;
+  let iLimEff = iLimElec;
+  if (el.thermalShutdown !== false) {
+    const tjMax = Number.isFinite(el.tjMax) ? el.tjMax : 150;
+    if (!isDC && tau > 0 && Number.isFinite(el.tJunction)) {
+      thScale = 0.5 * (1 - Math.tanh((el.tJunction - tjMax) / 2.5));
+    } else if (tAmb >= tjMax) {
+      thScale = 0.5 * (1 - Math.tanh((tAmb - tjMax) / 2.5));
+    } else if (tau <= 0 && rth > 0) {
+      const pThMax = Math.max(0.02, (tjMax - tAmb) / rth);
+      const pQuiesc = Math.max(0, vInGnd) * (el.iq || 0);
+      const iThMax = Math.max(0, pThMax - pQuiesc) / Math.max(0.5, dv);
+      iLimEff = softMin(iLimElec, iThMax, 0.02);
+    }
+  }
+
+  const iOver = softMax(iOut - iLimEff, 0, 0.0005);
+  const rOutEff = Math.max(1e-4, el.rOut || 0.005);
+  const vDropLoad = iOut * rOutEff + iOver * 350;
+  return softMax(thScale * vAfterDrop - vDropLoad, 0, 0.005);
+}
+
 export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0) {
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
@@ -415,6 +465,15 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       const span = Math.max(0, vSupP - vSupM);
       const pQuiescent = span * (el.iq ?? 5e-4) * Math.min(1, span / 1.5);
       addMetric(el.name, 'OPAMP5', iOut, Math.abs(vDrop * iOut) + pQuiescent, el);
+    } else if (el.type === 'VREG') {
+      const iOut = -(xSol[circuit.numNodes + el.branch] || 0);
+      const vIn = vN(el.nIn);
+      const vGnd = vN(el.nGnd);
+      const vOut = vN(el.nOut);
+      const span = Math.max(0, vIn - vGnd);
+      const iqEff = (el.iq || 0) * Math.min(1, span / 0.8);
+      const pDiss = Math.abs((vIn - vOut) * iOut) + span * iqEff;
+      addMetric(el.name, 'VREG', iOut, pDiss, el);
     }
   }
 
@@ -440,9 +499,13 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
 
     const tSteady = tAmb + m.p * rth;
     let tFinal = tSteady;
-    if (thermalState && tau > 0 && dt > 0) {
-      const prevT = thermalState[cName] !== undefined ? thermalState[cName] : tSteady;
-      tFinal = (prevT + (dt / tau) * tSteady) / (1 + dt / tau);
+    if (thermalState && tau > 0) {
+      if (dt > 0) {
+        const prevT = thermalState[cName] !== undefined ? thermalState[cName] : tSteady;
+        tFinal = (prevT + (dt / tau) * tSteady) / (1 + dt / tau);
+      } else if (thermalState[cName] !== undefined) {
+        tFinal = thermalState[cName];
+      }
     }
     if (thermalState) thermalState[cName] = tFinal;
 
@@ -487,7 +550,8 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
   const GMIN = 1e-11;
   const hasOpamp = elements.some(e => e.type === 'OPAMP');
   const hasOpamp5 = elements.some(e => e.type === 'OPAMP5');
-  const hasNonlinear = hasOpamp || hasOpamp5 || elements.some(e =>
+  const hasVreg = elements.some(e => e.type === 'VREG');
+  const hasNonlinear = hasOpamp || hasOpamp5 || hasVreg || elements.some(e =>
     e.type === 'D' || e.type === 'NPN' || e.type === 'PNP' ||
     e.type === 'NMOS' || e.type === 'PMOS' || e.type === 'NJF' || e.type === 'PJF' ||
     e.type === 'B' || e.type === 'BEHAV_V' || e.type === 'BEHAV_I' ||
@@ -853,6 +917,36 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         if (el.nVp >= 0) G[b][el.nVp] -= dfVp;
         if (el.nVm >= 0) G[b][el.nVm] -= dfVm;
         z[b] += f0 - (dfP * vP + dfM * vM + dfVp * vVp + dfVm * vVm);
+      } else if (el.type === 'VREG') {
+        const b = numNodes + el.branch;
+        if (el.nOut >= 0) { G[el.nOut][b] += 1; G[b][el.nOut] += 1; }
+        if (el.nIn >= 0) G[el.nIn][b] -= 1;
+        if (el.nGnd >= 0) G[b][el.nGnd] -= 1;
+
+        const vIn = el.nIn >= 0 ? x[el.nIn] : 0;
+        const vGnd = el.nGnd >= 0 ? x[el.nGnd] : 0;
+        const vOut = el.nOut >= 0 ? x[el.nOut] : 0;
+        const iOut = -x[b];
+
+        const vInGnd = Math.max(0, vIn - vGnd);
+        if (el.iq && vInGnd > 0) {
+          const iqScale = 0.5 * (1 + Math.tanh((vInGnd - 0.8) / 0.3));
+          stampI(el.nIn, el.nGnd, el.iq * iqScale);
+        }
+
+        const tAmbStep = ambientTempC !== null ? ambientTempC : getAmbientTempC();
+        const f0 = evalVregTarget(el, vIn, vGnd, vOut, iOut, tAmbStep, isDC);
+        const eps = 1e-6;
+        const dfIn = (evalVregTarget(el, vIn + eps, vGnd, vOut, iOut, tAmbStep, isDC) - evalVregTarget(el, vIn - eps, vGnd, vOut, iOut, tAmbStep, isDC)) / (2 * eps);
+        const dfGnd = (evalVregTarget(el, vIn, vGnd + eps, vOut, iOut, tAmbStep, isDC) - evalVregTarget(el, vIn, vGnd - eps, vOut, iOut, tAmbStep, isDC)) / (2 * eps);
+        const dfOut = (evalVregTarget(el, vIn, vGnd, vOut + eps, iOut, tAmbStep, isDC) - evalVregTarget(el, vIn, vGnd, vOut - eps, iOut, tAmbStep, isDC)) / (2 * eps);
+        const dfIout = (evalVregTarget(el, vIn, vGnd, vOut, iOut + eps, tAmbStep, isDC) - evalVregTarget(el, vIn, vGnd, vOut, iOut - eps, tAmbStep, isDC)) / (2 * eps);
+
+        if (el.nIn >= 0) G[b][el.nIn] -= dfIn;
+        if (el.nGnd >= 0) G[b][el.nGnd] -= dfGnd;
+        if (el.nOut >= 0) G[b][el.nOut] -= dfOut;
+        G[b][b] += dfIout;
+        z[b] += f0 - (dfIn * vIn + dfGnd * vGnd + dfOut * vOut - dfIout * x[b]);
       }
     }
 
@@ -879,7 +973,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
 
     if (hasNonlinear && maxDiff >= 1e-6) {
       let alpha = 1.0;
-      const opamp5Mode = !hasOpamp && hasOpamp5;
+      const opamp5Mode = !hasOpamp && (hasOpamp5 || hasVreg);
       if (hasOpamp && maxNodeDiff > 0.25) {
         alpha = Math.min(alpha, 0.25 / maxNodeDiff);
       } else if (opamp5Mode && (iter > 0 || xInit !== null)) {
@@ -1034,6 +1128,12 @@ export function runCircuitAnalysis(circuit, config) {
     const traces = { '0': [] };
     circuit.nodeNames.forEach(n => { traces[n] = []; });
     const thermalState = {};
+    for (const el of circuit.elements) {
+      if (el.type === 'VREG') {
+        el.tJunction = ambientTempC;
+        if ((el.tauTh || 0) > 0) thermalState[el.name] = ambientTempC;
+      }
+    }
 
     let xCur = [...opSol.x];
     for (let s = 0; s <= steps; s++) {
@@ -1100,6 +1200,11 @@ export function runCircuitAnalysis(circuit, config) {
       for (const [k, v] of Object.entries(metrics)) {
         if (!traces[k]) traces[k] = [];
         traces[k].push(v);
+      }
+      for (const el of circuit.elements) {
+        if (el.type === 'VREG' && thermalState[el.name] !== undefined) {
+          el.tJunction = thermalState[el.name];
+        }
       }
     }
     simResult = { type: 'TRAN', xAxis: times, xUnit: 's', traces };
@@ -1321,6 +1426,36 @@ export function runCircuitAnalysis(circuit, config) {
           const imScale = -wt / denom;
           if (el.nP >= 0) { A[br][el.nP].re -= dfP * reScale; A[br][el.nP].im -= dfP * imScale; }
           if (el.nM >= 0) { A[br][el.nM].re -= dfM * reScale; A[br][el.nM].im -= dfM * imScale; }
+        } else if (el.type === 'VREG') {
+          const br = circuit.numNodes + el.branch;
+          if (el.nOut >= 0) { A[el.nOut][br].re += 1; A[br][el.nOut].re += 1; }
+          if (el.nIn >= 0) A[el.nIn][br].re -= 1;
+          const vIn = el.nIn >= 0 ? (opSol.x[el.nIn] || 0) : 0;
+          const vGnd = el.nGnd >= 0 ? (opSol.x[el.nGnd] || 0) : 0;
+          const vOut = el.nOut >= 0 ? (opSol.x[el.nOut] || 0) : 0;
+          const iOut = -(opSol.x[br] || 0);
+          const eps = 1e-6;
+          const dfInDc = (evalVregTarget(el, vIn + eps, vGnd, vOut, iOut, ambientTempC, true) - evalVregTarget(el, vIn - eps, vGnd, vOut, iOut, ambientTempC, true)) / (2 * eps);
+          const dfGnd = (evalVregTarget(el, vIn, vGnd + eps, vOut, iOut, ambientTempC, true) - evalVregTarget(el, vIn, vGnd - eps, vOut, iOut, ambientTempC, true)) / (2 * eps);
+          const dfOut = (evalVregTarget(el, vIn, vGnd, vOut + eps, iOut, ambientTempC, true) - evalVregTarget(el, vIn, vGnd, vOut - eps, iOut, ambientTempC, true)) / (2 * eps);
+          const dfIout = (evalVregTarget(el, vIn, vGnd, vOut, iOut + eps, ambientTempC, true) - evalVregTarget(el, vIn, vGnd, vOut, iOut - eps, ambientTempC, true)) / (2 * eps);
+
+          let inRe = dfInDc;
+          let inIm = 0;
+          if (dfInDc < 0.1) {
+            const wz = 2 * Math.PI * (el.fPsrr || 1000);
+            const wp = wz * 100;
+            const xw = w / wz;
+            const yw = w / wp;
+            const denom = 1 + yw * yw;
+            inRe = dfInDc * (1 + xw * yw) / denom;
+            inIm = dfInDc * (xw - yw) / denom;
+          }
+
+          if (el.nOut >= 0) A[br][el.nOut].re -= dfOut;
+          if (el.nGnd >= 0) A[br][el.nGnd].re -= (1 + dfGnd);
+          if (el.nIn >= 0) { A[br][el.nIn].re -= inRe; A[br][el.nIn].im -= inIm; }
+          A[br][br].re += dfIout;
         }
       }
 

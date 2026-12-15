@@ -8,8 +8,12 @@ export const APP = {
   components: [],
   wires: [], // { id, x1, y1, x2, y2 }
   probes: [], // { id, x, y, kind, unit, traceKey, nodeName, compName, color, label, visible }
+  notes: [], // { id, x, y, text, color, visible }
+  scopeNotes: [], // { id, probeId, traceKey, xVal, text, color, visible }
+  showNotes: true,
+  showScopeNotes: true,
   selectedId: null,
-  selectedType: null, // 'comp' | 'wire' | 'probe'
+  selectedType: null, // 'comp' | 'wire' | 'probe' | 'note' | 'scopeNote'
   tool: 'select', // 'select' | 'wire' | 'probe' | 'place'
   probeMode: 'V', // 'V' | 'I' | 'P' | 'T'
   placeType: null,
@@ -72,7 +76,9 @@ export function saveHistory() {
   APP.history.push(JSON.stringify({
     components: APP.components,
     wires: APP.wires,
-    probes: APP.probes
+    probes: APP.probes,
+    notes: APP.notes,
+    scopeNotes: APP.scopeNotes
   }));
   if (APP.history.length > 40) APP.history.shift();
 }

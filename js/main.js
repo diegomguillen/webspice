@@ -8,7 +8,7 @@ import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
 import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from './topology.js';
-import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView } from './schematic.js';
+import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView, getSchematicNoteBounds } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
@@ -18,6 +18,7 @@ import {
   encodeSharePayload,
   decodeSharePayload,
   extractUsedCustomLibraryText,
+  buildSharePayload,
   buildShareUrl,
   parseShareLocation
 } from './share-link.js';
@@ -345,6 +346,8 @@ function undoHistory() {
   APP.components = prev.components;
   APP.wires = prev.wires;
   APP.probes = prev.probes;
+  APP.notes = prev.notes || [];
+  APP.scopeNotes = prev.scopeNotes || [];
   selectEntity(null, null);
   updateTopologyAndNetlist();
   updateChannelChips();
@@ -393,7 +396,7 @@ function generateNextDesignator(type) {
 function selectEntity(type, id) {
   APP.selectedType = type;
   APP.selectedId = id;
-  if (type === 'comp' && id && APP.tool === 'select') {
+  if (['comp', 'probe', 'note', 'scopeNote'].includes(type) && id && (APP.tool === 'select' || type === 'note' || type === 'scopeNote')) {
     switchInspectorTab('props');
   }
   renderPropertyInspector();
@@ -450,6 +453,10 @@ function deleteSelected() {
   } else if (APP.selectedType === 'probe') {
     APP.probes = APP.probes.filter(p => p.id !== APP.selectedId);
     updateChannelChips();
+  } else if (APP.selectedType === 'note') {
+    APP.notes = APP.notes.filter(n => n.id !== APP.selectedId);
+  } else if (APP.selectedType === 'scopeNote') {
+    APP.scopeNotes = APP.scopeNotes.filter(n => n.id !== APP.selectedId);
   }
   selectEntity(null, null);
   updateTopologyAndNetlist();
@@ -515,16 +522,295 @@ function buildComponentPalette() {
   }
 }
 
+const NOTE_COLORS = ['#fde047', '#00e5ff', '#34d399', '#f472b6', '#fb923c', '#c084fc'];
+
+function syncNoteVisibilityToggles() {
+  const chkSchem = document.getElementById('chkShowSchemNotes');
+  const chkScope = document.getElementById('chkShowScopeNotes');
+  if (chkSchem) chkSchem.checked = APP.showNotes !== false;
+  if (chkScope) chkScope.checked = APP.showScopeNotes !== false;
+}
+
+function renderProjectNotesList() {
+  const box = document.getElementById('projectNotesList');
+  if (!box) return;
+  const total = (APP.notes?.length || 0) + (APP.scopeNotes?.length || 0);
+  if (total === 0) {
+    box.innerHTML = '';
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="text-[10px] uppercase tracking-wider font-semibold text-yellow-300">Notas del Proyecto (${total}) · solo en .JSON</div>`;
+
+  const addItem = (item, kind) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-1.5 bg-lab-surface/80 border border-lab-border rounded px-2 py-1 text-[11px]';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = item.visible !== false;
+    chk.className = 'accent-yellow-400 rounded shrink-0 cursor-pointer';
+    chk.title = 'Activar/desactivar esta nota';
+    chk.addEventListener('change', e => {
+      saveHistory();
+      item.visible = e.target.checked;
+      renderSchematic();
+      renderOscilloscope();
+    });
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'flex-1 text-left truncate text-slate-200 hover:text-yellow-200';
+    const tag = kind === 'scopeNote' ? `[${item.traceKey || 'Traza'}]` : '[Esquema]';
+    btnEdit.textContent = `${tag} ${String(item.text || 'Nota').replace(/\s+/g, ' ')}`;
+    btnEdit.addEventListener('click', () => selectEntity(kind, item.id));
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'text-slate-500 hover:text-red-400 px-1 font-bold leading-none';
+    btnDel.innerHTML = '&times;';
+    btnDel.title = 'Eliminar nota';
+    btnDel.addEventListener('click', () => {
+      saveHistory();
+      if (kind === 'note') APP.notes = APP.notes.filter(n => n.id !== item.id);
+      else APP.scopeNotes = APP.scopeNotes.filter(n => n.id !== item.id);
+      renderProjectNotesList();
+      renderSchematic();
+      renderOscilloscope();
+    });
+    row.appendChild(chk);
+    row.appendChild(btnEdit);
+    row.appendChild(btnDel);
+    box.appendChild(row);
+  };
+
+  (APP.notes || []).forEach(n => addItem(n, 'note'));
+  (APP.scopeNotes || []).forEach(n => addItem(n, 'scopeNote'));
+}
+
 function renderPropertyInspector() {
   const noSel = document.getElementById('noSelectionMsg');
   const editor = document.getElementById('componentEditor');
   const fieldsBox = document.getElementById('propFieldsContainer');
 
-  if (APP.selectedType !== 'comp' || !APP.selectedId) {
+  if (!APP.selectedId || !['comp', 'probe', 'note', 'scopeNote'].includes(APP.selectedType)) {
     noSel.classList.remove('hidden');
     editor.classList.add('hidden');
+    renderProjectNotesList();
     return;
   }
+
+  const rotateBtn = document.getElementById('btnPropRotate');
+  if (APP.selectedType === 'note' || APP.selectedType === 'scopeNote') {
+    const isScope = APP.selectedType === 'scopeNote';
+    const note = isScope
+      ? APP.scopeNotes.find(n => n.id === APP.selectedId)
+      : APP.notes.find(n => n.id === APP.selectedId);
+    if (!note) {
+      noSel.classList.remove('hidden');
+      editor.classList.add('hidden');
+      renderProjectNotesList();
+      return;
+    }
+    noSel.classList.add('hidden');
+    editor.classList.remove('hidden');
+    if (rotateBtn) rotateBtn.classList.add('hidden');
+
+    document.getElementById('propCompTitle').textContent = isScope ? 'Nota en Traza Osciloscopio' : 'Nota en Esquema';
+    document.getElementById('propCompNodes').textContent = isScope
+      ? `Anclada a ${note.traceKey || 'Traza'} · X = ${formatSI(Number(note.xVal) || 0, APP.simResult?.xUnit || '', 3)}`
+      : `Posición (${note.x}, ${note.y}) · se guarda en .JSON`;
+    fieldsBox.innerHTML = '';
+
+    if (isScope) {
+      const prWrap = document.createElement('div');
+      prWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Traza / Sonda anclada</label>`;
+      const prSel = document.createElement('select');
+      prSel.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs text-white focus:border-yellow-400 focus:outline-none';
+      APP.probes.forEach(pr => {
+        const tk = pr.traceKey || pr.nodeName;
+        const opt = document.createElement('option');
+        opt.value = pr.id;
+        opt.textContent = `${pr.label || tk}`;
+        if (note.probeId === pr.id || (!note.probeId && note.traceKey === tk)) opt.selected = true;
+        prSel.appendChild(opt);
+      });
+      prSel.addEventListener('change', () => {
+        const pr = APP.probes.find(p => p.id === prSel.value);
+        if (!pr) return;
+        saveHistory();
+        note.probeId = pr.id;
+        note.traceKey = pr.traceKey || pr.nodeName;
+        renderPropertyInspector();
+        renderOscilloscope();
+      });
+      prWrap.appendChild(prSel);
+      fieldsBox.appendChild(prWrap);
+
+      const xWrap = document.createElement('div');
+      xWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Posición X (${APP.simResult?.xUnit || 's / Hz / V'})</label>`;
+      const xInp = document.createElement('input');
+      xInp.type = 'text';
+      xInp.value = formatSpiceCompact(Number(note.xVal) || 0);
+      xInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-yellow-400 focus:outline-none';
+      xInp.addEventListener('change', () => {
+        const v = parseSpiceValue(xInp.value);
+        if (!Number.isFinite(v)) return;
+        saveHistory();
+        note.xVal = v;
+        renderPropertyInspector();
+        renderOscilloscope();
+      });
+      xWrap.appendChild(xInp);
+      fieldsBox.appendChild(xWrap);
+    }
+
+    const txtWrap = document.createElement('div');
+    txtWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Texto de la nota</label>`;
+    const ta = document.createElement('textarea');
+    ta.rows = 3;
+    ta.value = note.text || '';
+    ta.placeholder = 'Escribe tu anotación técnica...';
+    ta.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs text-white focus:border-yellow-400 focus:outline-none resize-y';
+    ta.addEventListener('input', () => {
+      note.text = ta.value;
+      if (isScope) renderOscilloscope();
+      else renderSchematic();
+    });
+    ta.addEventListener('change', () => {
+      saveHistory();
+      note.text = ta.value;
+      if (isScope) renderOscilloscope();
+      else renderSchematic();
+    });
+    txtWrap.appendChild(ta);
+    fieldsBox.appendChild(txtWrap);
+
+    const visWrap = document.createElement('div');
+    visWrap.className = 'pt-1';
+    visWrap.innerHTML = `
+      <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 hover:border-yellow-400/50 transition">
+        <input type="checkbox" ${note.visible !== false ? 'checked' : ''} class="accent-yellow-400 rounded">
+        <span>Nota activa / visible</span>
+      </label>
+    `;
+    visWrap.querySelector('input').addEventListener('change', e => {
+      saveHistory();
+      note.visible = e.target.checked;
+      if (isScope) renderOscilloscope();
+      else renderSchematic();
+    });
+    fieldsBox.appendChild(visWrap);
+
+    const colWrap = document.createElement('div');
+    colWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Color de nota</label>`;
+    const swatches = document.createElement('div');
+    swatches.className = 'flex flex-wrap gap-1.5';
+    NOTE_COLORS.forEach(cHex => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const active = (note.color || '#fde047').toLowerCase() === cHex.toLowerCase();
+      b.className = `w-6 h-6 rounded-full border-2 transition ${active ? 'border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'}`;
+      b.style.backgroundColor = cHex;
+      b.addEventListener('click', () => {
+        saveHistory();
+        note.color = cHex;
+        renderPropertyInspector();
+        if (isScope) renderOscilloscope();
+        else renderSchematic();
+      });
+      swatches.appendChild(b);
+    });
+    colWrap.appendChild(swatches);
+    fieldsBox.appendChild(colWrap);
+    return;
+  }
+  if (APP.selectedType === 'probe') {
+    const probe = APP.probes.find(p => p.id === APP.selectedId);
+    if (!probe) {
+      noSel.classList.remove('hidden');
+      editor.classList.add('hidden');
+      return;
+    }
+    noSel.classList.add('hidden');
+    editor.classList.remove('hidden');
+    if (rotateBtn) rotateBtn.classList.add('hidden');
+
+    const kindMap = { V: 'Tensión (V)', I: 'Corriente (I)', P: 'Potencia (P)', T: 'Temperatura (T)' };
+    const kindName = kindMap[probe.kind || 'V'] || 'Sonda';
+    const baseTrace = probe.traceKey || probe.nodeName || '';
+    document.getElementById('propCompTitle').textContent = `Sonda de ${kindName}`;
+    document.getElementById('propCompNodes').textContent = `Traza SPICE: ${probe.kind === 'I' || probe.kind === 'P' || probe.kind === 'T' ? baseTrace : `V(${baseTrace})`}`;
+    fieldsBox.innerHTML = '';
+
+    const nameWrap = document.createElement('div');
+    nameWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Nombre / Etiqueta en Osciloscopio</label>`;
+    const nameInp = document.createElement('input');
+    nameInp.type = 'text';
+    nameInp.value = probe.label || baseTrace;
+    nameInp.placeholder = baseTrace;
+    nameInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
+    const commitProbeLabel = () => {
+      const next = nameInp.value.trim() || (probe.kind && probe.kind !== 'V' ? baseTrace : `V(${baseTrace})`);
+      if (next === probe.label) return;
+      saveHistory();
+      probe.label = next;
+      updateChannelChips();
+      renderSchematic();
+      renderOscilloscope();
+      showToast(`Sonda renombrada a "${next}"`);
+    };
+    nameInp.addEventListener('change', commitProbeLabel);
+    nameInp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        nameInp.blur();
+      }
+    });
+    nameWrap.appendChild(nameInp);
+    fieldsBox.appendChild(nameWrap);
+
+    const visWrap = document.createElement('div');
+    visWrap.className = 'pt-1';
+    visWrap.innerHTML = `
+      <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 hover:border-cyan-400/50 transition">
+        <input type="checkbox" ${probe.visible ? 'checked' : ''} class="accent-cyan-400 rounded">
+        <span>Visible en Osciloscopio</span>
+      </label>
+    `;
+    visWrap.querySelector('input').addEventListener('change', e => {
+      saveHistory();
+      probe.visible = e.target.checked;
+      updateChannelChips();
+      renderSchematic();
+      renderOscilloscope();
+    });
+    fieldsBox.appendChild(visWrap);
+
+    const colorWrap = document.createElement('div');
+    colorWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Color de traza</label>`;
+    const swatches = document.createElement('div');
+    swatches.className = 'flex flex-wrap gap-1.5';
+    PROBE_COLORS.forEach(cHex => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const active = (probe.color || '').toLowerCase() === cHex.toLowerCase();
+      b.className = `w-6 h-6 rounded-full border-2 transition ${active ? 'border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'}`;
+      b.style.backgroundColor = cHex;
+      b.addEventListener('click', () => {
+        saveHistory();
+        probe.color = cHex;
+        updateChannelChips();
+        renderPropertyInspector();
+        renderSchematic();
+        renderOscilloscope();
+      });
+      swatches.appendChild(b);
+    });
+    colorWrap.appendChild(swatches);
+    fieldsBox.appendChild(colorWrap);
+    return;
+  }
+
+  if (rotateBtn) rotateBtn.classList.remove('hidden');
 
   const comp = APP.components.find(c => c.id === APP.selectedId);
   if (!comp) {
@@ -841,6 +1127,36 @@ function renderPropertyInspector() {
     addField('Límite Modo Común Sup. V+ − Vcm (V)', 'vcmMaxDrop');
     addField('Límite Modo Común Inf. Vcm − V- (V)', 'vcmMinDrop');
     addField('Impedancia Salida Rout (Ω)', 'rout');
+  } else if (comp.type === 'VREG') {
+    addModelSelector(['VREG']);
+    addField('Tensión Salida Nominal Vout (V)', 'vOut');
+    addField('Caída Mínima Dropout (V)', 'vDrop');
+    addField('Resistencia Salida Rout (Ω)', 'rOut');
+    addField('Corriente Reposo Iq (A)', 'iq');
+    addField('Rechazo Rizado PSRR (dB @ 120Hz)', 'psrrDb');
+    addField('Frecuencia Polo PSRR (Hz)', 'fPsrr');
+    addField('Corriente Pico Máxima Ipeak (A)', 'iPeak');
+    addField('Corriente Cortocircuito SOA Isc (A)', 'iSc');
+    addField('Deriva Térmica TCVo (V/°C)', 'tcVo');
+
+    const tsWrap = document.createElement('div');
+    tsWrap.className = 'pt-1';
+    const isChecked = comp.props.thermalShutdown !== false;
+    tsWrap.innerHTML = `
+      <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 hover:border-amber-400/50 transition">
+        <input type="checkbox" ${isChecked ? 'checked' : ''} class="accent-amber-400 rounded">
+        <span>Apagado térmico automático (TJ &gt; TJmax)</span>
+      </label>
+    `;
+    tsWrap.querySelector('input').addEventListener('change', e => {
+      saveHistory();
+      comp.props.thermalShutdown = e.target.checked;
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    });
+    fieldsBox.appendChild(tsWrap);
+    addField('Temp. Máxima Unión TJmax (°C)', 'tjMax');
   } else if (comp.type === 'SUBCKT') {
     const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
     if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);
@@ -959,6 +1275,8 @@ function loadPreset(presetKey) {
   APP.components = JSON.parse(JSON.stringify(preset.components));
   APP.wires = JSON.parse(JSON.stringify(preset.wires));
   APP.probes = JSON.parse(JSON.stringify(preset.probes));
+  APP.notes = [];
+  APP.scopeNotes = [];
   APP.selectedId = null;
   APP.selectedType = null;
 
@@ -1055,6 +1373,25 @@ schemCanvas.addEventListener('mousedown', e => {
     return;
   }
 
+  if (APP.tool === 'note') {
+    saveHistory();
+    const newNote = {
+      id: 'note_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+      x: wx,
+      y: wy,
+      text: 'Nota técnica',
+      color: '#fde047',
+      visible: true
+    };
+    APP.notes.push(newNote);
+    setTool('select');
+    selectEntity('note', newNote.id);
+    const ta = document.querySelector('#propFieldsContainer textarea');
+    if (ta) { ta.focus(); ta.select(); }
+    showToast('Nota añadida en esquema (edita el texto en Propiedades)');
+    return;
+  }
+
   if (APP.tool === 'probe') {
     const mode = APP.probeMode || 'V';
     if (mode === 'V') {
@@ -1110,14 +1447,39 @@ schemCanvas.addEventListener('mousedown', e => {
   }
 
   let hitProbe = null;
+  const probeTol = Math.max(10, 10 / APP.camera.zoom);
   for (let i = APP.probes.length - 1; i >= 0; i--) {
     const pr = APP.probes[i];
-    if (Math.hypot(world.x - pr.x, world.y - pr.y) <= 10) {
+    const hitDot = Math.hypot(world.x - pr.x, world.y - pr.y) <= probeTol;
+    const badgeW = Math.max(46, ((pr.label || `V(${pr.nodeName})`).length * 6.5) + 14);
+    const hitBadge = world.x >= pr.x + 4 && world.x <= pr.x + 8 + badgeW && world.y >= pr.y - 24 && world.y <= pr.y - 4;
+    if (hitDot || hitBadge) {
       hitProbe = pr;
       break;
     }
   }
   if (hitProbe) { selectEntity('probe', hitProbe.id); return; }
+
+  if (APP.showNotes !== false && Array.isArray(APP.notes)) {
+    let hitNote = null;
+    for (let i = APP.notes.length - 1; i >= 0; i--) {
+      const n = APP.notes[i];
+      if (n.visible === false) continue;
+      const b = getSchematicNoteBounds(n);
+      if (world.x >= b.x && world.x <= b.x + b.w && world.y >= b.y && world.y <= b.y + b.h) {
+        hitNote = n;
+        break;
+      }
+    }
+    if (hitNote) {
+      APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes, notes: APP.notes, scopeNotes: APP.scopeNotes });
+      APP.dragMoved = false;
+      APP.dragging = true;
+      APP.dragOffset = { x: wx - hitNote.x, y: wy - hitNote.y };
+      selectEntity('note', hitNote.id);
+      return;
+    }
+  }
 
   let hitComp = null;
   for (let i = APP.components.length - 1; i >= 0; i--) {
@@ -1128,7 +1490,7 @@ schemCanvas.addEventListener('mousedown', e => {
     }
   }
   if (hitComp) {
-    APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes });
+    APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes, notes: APP.notes, scopeNotes: APP.scopeNotes });
     APP.dragMoved = false;
     APP.dragging = true;
     APP.dragOffset = { x: wx - hitComp.x, y: wy - hitComp.y };
@@ -1243,7 +1605,19 @@ schemCanvas.addEventListener('mousemove', e => {
     }
   }
 
-  if (APP.dragging && APP.selectedType === 'comp' && APP.selectedId) {
+  if (APP.dragging && APP.selectedType === 'note' && APP.selectedId) {
+    const note = APP.notes.find(n => n.id === APP.selectedId);
+    if (note) {
+      const nx = wx - APP.dragOffset.x;
+      const ny = wy - APP.dragOffset.y;
+      if (nx !== note.x || ny !== note.y) {
+        APP.dragMoved = true;
+        note.x = nx;
+        note.y = ny;
+        renderSchematic();
+      }
+    }
+  } else if (APP.dragging && APP.selectedType === 'comp' && APP.selectedId) {
     const comp = APP.components.find(c => c.id === APP.selectedId);
     if (comp) {
       const nx = wx - APP.dragOffset.x;
@@ -1369,10 +1743,54 @@ scopeCanvas.addEventListener('mouseleave', () => {
   }
 });
 
+function createScopeNoteAt(probe, xVal, focusText = true) {
+  if (!probe) {
+    showToast('Necesitas al menos una sonda activa para anclar una nota de traza', true);
+    return;
+  }
+  saveHistory();
+  const tk = probe.traceKey || probe.nodeName;
+  const note = {
+    id: 'snote_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+    probeId: probe.id,
+    traceKey: tk,
+    xVal,
+    text: `Nota en ${probe.label || tk}`,
+    color: probe.color || '#fde047',
+    visible: true
+  };
+  APP.scopeNotes.push(note);
+  APP.showScopeNotes = true;
+  syncNoteVisibilityToggles();
+  selectEntity('scopeNote', note.id);
+  renderOscilloscope();
+  if (focusText) {
+    const ta = document.querySelector('#propFieldsContainer textarea');
+    if (ta) { ta.focus(); ta.select(); }
+  }
+  showToast(`Nota anclada a ${probe.label || tk}`);
+}
+
 scopeCanvas.addEventListener('mousedown', e => {
-  if (!APP.simResult || !document.getElementById('chkCursors').checked) return;
+  if (!APP.simResult) return;
   const rect = scopeCanvas.getBoundingClientRect();
   const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+
+  if (APP.showScopeNotes !== false && Array.isArray(APP.scope._noteHitRects)) {
+    for (let i = APP.scope._noteHitRects.length - 1; i >= 0; i--) {
+      const r = APP.scope._noteHitRects[i];
+      const hitBox = sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h;
+      const hitAnchor = Math.hypot(sx - r.anchorX, sy - r.anchorY) <= 8;
+      if (hitBox || hitAnchor) {
+        selectEntity('scopeNote', r.id);
+        renderOscilloscope();
+        return;
+      }
+    }
+  }
+
+  if (!document.getElementById('chkCursors').checked) return;
   const padL = 52, padR = 18;
   const plotW = Math.max(40, rect.width - padL - padR);
   const frac = Math.max(0, Math.min(1, (sx - padL) / plotW));
@@ -1384,6 +1802,67 @@ scopeCanvas.addEventListener('mousedown', e => {
     APP.scope.cursor2 = frac;
   }
   renderOscilloscope();
+});
+
+scopeCanvas.addEventListener('dblclick', e => {
+  if (!APP.simResult || !APP.simResult.xAxis?.length) return;
+  const activeProbes = APP.probes.filter(p => p.visible);
+  if (activeProbes.length === 0) return;
+  const rect = scopeCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const padL = 52, padR = 18, padT = 16, padB = 26;
+  const plotW = Math.max(40, rect.width - padL - padR);
+  const plotH = Math.max(40, rect.height - padT - padB);
+  if (sx < padL || sx > padL + plotW || sy < padT || sy > padT + plotH) return;
+
+  const xArr = APP.simResult.xAxis;
+  const xStartFrac = Math.max(0, Math.min(0.99, APP.scope.xStartFrac ?? 0));
+  const xEndFrac = Math.max(xStartFrac + 0.01, Math.min(1, APP.scope.xEndFrac ?? 1));
+  const iStart = xArr.length > 1 ? Math.floor(xStartFrac * (xArr.length - 1)) : 0;
+  const iEnd = xArr.length > 1 ? Math.max(iStart + 1, Math.ceil(xEndFrac * (xArr.length - 1))) : 0;
+  const frac = (sx - padL) / plotW;
+  let hIdx = iStart;
+  if (xArr.length > 1) {
+    if (APP.simResult.type === 'AC') {
+      const lMin = Math.log10(xArr[iStart]);
+      const lMax = Math.log10(xArr[iEnd]);
+      const targetLog = lMin + frac * (lMax - lMin);
+      let bestD = Infinity;
+      for (let i = iStart; i <= iEnd; i++) {
+        const d = Math.abs(Math.log10(xArr[i]) - targetLog);
+        if (d < bestD) { bestD = d; hIdx = i; }
+      }
+    } else {
+      hIdx = Math.max(iStart, Math.min(iEnd, Math.round(iStart + frac * (iEnd - iStart))));
+    }
+  }
+
+  let yMin = Infinity, yMax = -Infinity;
+  for (const pr of activeProbes) {
+    const arr = APP.simResult.traces[pr.traceKey || pr.nodeName];
+    if (!arr) continue;
+    for (let i = iStart; i <= iEnd && i < arr.length; i++) {
+      if (isFinite(arr[i])) {
+        if (arr[i] < yMin) yMin = arr[i];
+        if (arr[i] > yMax) yMax = arr[i];
+      }
+    }
+  }
+  if (!isFinite(yMin) || !isFinite(yMax)) { yMin = -1; yMax = 1; }
+  if (Math.abs(yMax - yMin) < 1e-9) { yMin -= 1; yMax += 1; }
+  else { const margin = (yMax - yMin) * 0.12; yMin -= margin; yMax += margin; }
+
+  let bestProbe = activeProbes[0];
+  let bestDist = Infinity;
+  for (const pr of activeProbes) {
+    const arr = APP.simResult.traces[pr.traceKey || pr.nodeName];
+    if (!arr || arr[hIdx] === undefined) continue;
+    const py = padT + plotH - ((arr[hIdx] - yMin) / (yMax - yMin)) * plotH;
+    const d = Math.abs(py - sy);
+    if (d < bestDist) { bestDist = d; bestProbe = pr; }
+  }
+  createScopeNoteAt(bestProbe, xArr[hIdx], true);
 });
 
 window.addEventListener('mousemove', e => {
@@ -1405,6 +1884,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape') setTool('select');
   else if (e.key.toLowerCase() === 'w') setTool('wire');
   else if (e.key.toLowerCase() === 'p') setTool('probe');
+  else if (e.key.toLowerCase() === 'n') setTool('note');
   else if (e.key.toLowerCase() === 'r' || e.code === 'Space' || e.key === ' ') {
     e.preventDefault();
     rotateSelectedOrGhost();
@@ -1537,6 +2017,8 @@ document.getElementById('btnClear').addEventListener('click', () => {
   APP.components = [];
   APP.wires = [];
   APP.probes = [];
+  APP.notes = [];
+  APP.scopeNotes = [];
   APP.simResult = null;
   APP.lastOpVoltages = {};
   document.getElementById('simStatusBadge').classList.add('hidden');
@@ -1605,6 +2087,31 @@ document.getElementById('btnToggleInspector').addEventListener('click', () => {
   document.getElementById('rightInspector').classList.toggle('translate-x-full');
 });
 
+document.getElementById('chkShowSchemNotes')?.addEventListener('change', e => {
+  APP.showNotes = e.target.checked;
+  renderSchematic();
+});
+
+document.getElementById('chkShowScopeNotes')?.addEventListener('change', e => {
+  APP.showScopeNotes = e.target.checked;
+  renderOscilloscope();
+});
+
+document.getElementById('btnAddScopeNote')?.addEventListener('click', () => {
+  if (!APP.simResult || !APP.simResult.xAxis?.length) {
+    showToast('Ejecuta primero una simulación para anclar una nota a una traza', true);
+    return;
+  }
+  const activeProbes = APP.probes.filter(p => p.visible);
+  const xArr = APP.simResult.xAxis;
+  const xStartFrac = Math.max(0, Math.min(0.99, APP.scope.xStartFrac ?? 0));
+  const xEndFrac = Math.max(xStartFrac + 0.01, Math.min(1, APP.scope.xEndFrac ?? 1));
+  const iStart = xArr.length > 1 ? Math.floor(xStartFrac * (xArr.length - 1)) : 0;
+  const iEnd = xArr.length > 1 ? Math.max(iStart + 1, Math.ceil(xEndFrac * (xArr.length - 1))) : 0;
+  const idx = Math.max(0, Math.min(xArr.length - 1, Math.round(iStart + (APP.scope.cursor1 ?? 0.25) * (iEnd - iStart))));
+  createScopeNoteAt(activeProbes[0], xArr[idx], true);
+});
+
 document.getElementById('chkCursors').addEventListener('change', renderOscilloscope);
 document.getElementById('btnScopeAuto').addEventListener('click', () => {
   APP.scope.cursor1 = 0.25;
@@ -1656,7 +2163,11 @@ document.getElementById('btnDownloadJSON').addEventListener('click', () => {
     sim: captureSimSettings(),
     components: APP.components,
     wires: APP.wires,
-    probes: APP.probes
+    probes: APP.probes,
+    notes: APP.notes,
+    scopeNotes: APP.scopeNotes,
+    showNotes: APP.showNotes !== false,
+    showScopeNotes: APP.showScopeNotes !== false
   };
   if (customLib) jsonObj.lib = customLib;
   const payload = JSON.stringify(jsonObj, null, 2);
@@ -1682,6 +2193,56 @@ function makeTinaCompatibleNetlist(text) {
   for (const [orig, safe] of entries) {
     const esc = orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(`(^|[\\s,(])${esc}(?=$|[\\s,)])`, 'gm'), `$1${safe}`);
+  }
+
+  // Traducir modelos propietarios VREG a .SUBCKT estándar compatible con LTspice / TINA
+  const vregModels = {};
+  for (const c of APP.components) {
+    if (c.type === 'VREG') {
+      const mName = c.props?.model || 'MC7805C';
+      const safeName = renameMap[mName] || mName;
+      vregModels[safeName] = c.props || {};
+    }
+  }
+  const vregKeys = Object.keys(vregModels);
+  if (vregKeys.length > 0) {
+    const vregSet = new Set(vregKeys.map(k => k.toLowerCase()));
+    const outLines = out.split(/\r?\n/).filter(l => {
+      const mm = l.match(/^\s*\.MODEL\s+([^\s(]+)\s+VREG\b/i);
+      return !(mm && vregSet.has(mm[1].toLowerCase()));
+    });
+    const rewritten = outLines.map(l => {
+      const um = l.match(/^\s*(U[^\s]+)\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s*$/i);
+      if (um && vregSet.has(um[5].toLowerCase())) {
+        return `X${um[1]} ${um[2]} ${um[3]} ${um[4]} ${um[5]}_SPICE`;
+      }
+      return l;
+    });
+    const subLines = ['', '* Subcircuitos equivalentes para compatibilidad LTspice / TINA'];
+    for (const mName of vregKeys) {
+      const p = vregModels[mName];
+      const vOut = parseSpiceValue(p.vOut ?? '5.0') || 5.0;
+      const vDrop = parseSpiceValue(p.vDrop ?? '2.0') || 2.0;
+      const rOut = Math.max(1e-4, parseSpiceValue(p.rOut ?? '5m') || 0.005);
+      const iq = Math.max(0, parseSpiceValue(p.iq ?? '3.2m') || 0.0032);
+      const psrrDb = parseSpiceValue(p.psrrDb ?? '83') || 83;
+      const psrrLin = Math.pow(10, -psrrDb / 20);
+      const iPeak = parseSpiceValue(p.iPeak ?? '2.2') || 2.2;
+      const tcVo = parseSpiceValue(p.tcVo ?? '-0.3m') || 0;
+      subLines.push(`.SUBCKT ${mName}_SPICE IN GND OUT`);
+      subLines.push(`B_IQ IN GND I=${iq}*(0.5*(1+tanh((V(IN,GND)-0.8)/0.3)))`);
+      subLines.push(`B_PASS IN GND I=I(V_SENSE)`);
+      subLines.push(`V_SENSE OUT_INT OUT 0`);
+      subLines.push(`B_REG OUT_INT GND V=max(0, min(${vOut}+(${tcVo})*(TEMP-25)+${psrrLin.toExponential(3)}*(V(IN,GND)-${(vOut + 3).toFixed(2)}), max(0, V(IN,GND)-${vDrop})) - I(V_SENSE)*${rOut} - max(0, I(V_SENSE)-${iPeak})*60)`);
+      subLines.push(`.ENDS ${mName}_SPICE`);
+    }
+    const endIdx = rewritten.findIndex(l => /^\s*\.END\b/i.test(l));
+    if (endIdx >= 0) {
+      rewritten.splice(endIdx, 0, ...subLines);
+    } else {
+      rewritten.push(...subLines);
+    }
+    out = rewritten.join('\n');
   }
 
   const probeExprs = [];
@@ -1784,6 +2345,11 @@ function importCircuitFromJsonText(rawText, fileName = '') {
     APP.components = data.components;
     APP.wires = data.wires || [];
     APP.probes = data.probes || [];
+    APP.notes = Array.isArray(data.notes) ? data.notes : [];
+    APP.scopeNotes = Array.isArray(data.scopeNotes) ? data.scopeNotes : [];
+    APP.showNotes = data.showNotes !== false;
+    APP.showScopeNotes = data.showScopeNotes !== false;
+    syncNoteVisibilityToggles();
     APP.selectedId = null;
     APP.selectedType = null;
     APP.simResult = null;
@@ -1844,14 +2410,51 @@ initComponentStudio({
   onNotify: msg => showToast(msg)
 });
 
+const KNOWN_FACTORY_MODELS_KEY = 'webspice_known_factory_models';
+
+function mergeNewFactoryModels(savedLibText) {
+  const factoryParsed = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+  const savedParsed = parseSpiceLibraryText(savedLibText);
+  let known = new Set();
+  try {
+    const rawKnown = localStorage.getItem(KNOWN_FACTORY_MODELS_KEY);
+    if (rawKnown) known = new Set(JSON.parse(rawKnown));
+  } catch {}
+
+  const toAppend = [];
+  for (const [mName, mObj] of Object.entries(factoryParsed.models)) {
+    if (!savedParsed.models[mName] && !known.has(mName)) {
+      toAppend.push(mObj.raw);
+    }
+    known.add(mName);
+  }
+  try {
+    localStorage.setItem(KNOWN_FACTORY_MODELS_KEY, JSON.stringify(Array.from(known)));
+  } catch {}
+  if (toAppend.length === 0) return { text: savedLibText, addedCount: 0 };
+  const merged = `${savedLibText.trim()}\n\n* Modelos de fábrica añadidos\n${toAppend.join('\n')}`;
+  return { text: merged, addedCount: toAppend.length };
+}
+
 function bootWebSpiceApp() {
   buildComponentPalette();
   let initialLib = DEFAULT_SPICE_LIBRARY;
+  let shouldPersist = false;
   try {
     const savedLib = localStorage.getItem(CUSTOM_LIB_STORAGE_KEY);
-    if (savedLib && savedLib.trim()) initialLib = savedLib;
+    if (savedLib && savedLib.trim()) {
+      const merged = mergeNewFactoryModels(savedLib);
+      initialLib = merged.text;
+      shouldPersist = merged.addedCount > 0;
+    } else {
+      const factoryParsed = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+      localStorage.setItem(KNOWN_FACTORY_MODELS_KEY, JSON.stringify(Object.keys(factoryParsed.models)));
+    }
   } catch {}
   loadAndApplyLibraryText(initialLib, false);
+  if (shouldPersist) {
+    try { localStorage.setItem(CUSTOM_LIB_STORAGE_KEY, initialLib); } catch {}
+  }
   resizeCanvases();
   loadFromCurrentUrlLocation().then(loaded => {
     if (!loaded) loadPreset('rc_lowpass');
@@ -1938,6 +2541,8 @@ async function loadFromCurrentUrlLocation() {
       APP.components = payload.components;
       APP.wires = payload.wires || [];
       APP.probes = payload.probes || [];
+      APP.notes = [];
+      APP.scopeNotes = [];
       APP.selectedId = null;
       APP.selectedType = null;
       APP.simResult = null;
@@ -1973,16 +2578,15 @@ async function refreshShareModalUrl() {
     APP.spiceSubckts,
     DEFAULT_SPICE_LIBRARY
   );
-  const payload = {
-    v: 1,
+  const payload = buildSharePayload({
     view,
     sim: captureSimSettings(),
     components: APP.components,
     wires: APP.wires,
-    probes: APP.probes
-  };
-  if (title) payload.title = title;
-  if (customLib) payload.lib = customLib;
+    probes: APP.probes,
+    title,
+    customLib
+  });
 
   const token = await encodeSharePayload(payload);
   lastGeneratedShareUrl = buildShareUrl(baseUrl, token);

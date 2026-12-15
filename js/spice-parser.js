@@ -305,6 +305,21 @@ export function applyModelToComponent(comp, modelName) {
     if (p.VCMMAXDROP !== undefined) comp.props.vcmMaxDrop = p.VCMMAXDROP;
     if (p.VCMMINDROP !== undefined) comp.props.vcmMinDrop = p.VCMMINDROP;
     if (p.ROUT !== undefined) comp.props.rout = p.ROUT;
+  } else if (comp.type === 'VREG') {
+    if (p.VOUT !== undefined) comp.props.vOut = p.VOUT;
+    if (p.VDROP !== undefined) comp.props.vDrop = p.VDROP;
+    if (p.ROUT !== undefined) comp.props.rOut = p.ROUT;
+    if (p.IQ !== undefined) comp.props.iq = p.IQ;
+    if (p.PSRR !== undefined) comp.props.psrrDb = p.PSRR;
+    if (p.FPSRR !== undefined) comp.props.fPsrr = p.FPSRR;
+    if (p.IPEAK !== undefined) comp.props.iPeak = p.IPEAK;
+    if (p.ISC !== undefined) comp.props.iSc = p.ISC;
+    if (p.TCVO !== undefined) comp.props.tcVo = p.TCVO;
+    if (p.TJMAX !== undefined) comp.props.tjMax = p.TJMAX;
+    if (p.TSHUTDOWN !== undefined) {
+      const flag = String(p.TSHUTDOWN).trim().toLowerCase();
+      comp.props.thermalShutdown = !['0', 'off', 'false', 'no'].includes(flag);
+    }
   }
   if (p.RTHJA !== undefined) {
     comp.props.rthJa = p.RTHJA;
@@ -702,9 +717,12 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         state: false
       });
     } else if (kind === 'U') {
-      const is5Pin = tokens.length >= 7 || modMap[tokens[6]]?.type === 'OPAMP5';
+      const posTokens = tokens.filter((tk, idx) => idx === 0 || !tk.includes('='));
+      const mod3Pin = modMap[posTokens[4]];
+      const isVreg = mod3Pin?.type === 'VREG';
+      const is5Pin = !isVreg && (posTokens.length >= 7 || modMap[posTokens[6]]?.type === 'OPAMP5');
       if (is5Pin) {
-        const mod = modMap[tokens[6]];
+        const mod = modMap[posTokens[6]];
         const mp = mod?.params || {};
         const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
         elements.push({
@@ -724,6 +742,29 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
           rout: Math.max(0.1, parseNum(mp.ROUT ?? '50', 50)),
           iq: 5e-4,
           vPrev: 0
+        });
+      } else if (isVreg) {
+        const mp = mod3Pin?.params || {};
+        const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
+        const tsInline = raw.match(/\bTSHUTDOWN\s*=\s*([^\s]+)/i);
+        const tsRaw = tsInline ? tsInline[1] : (mp.TSHUTDOWN ?? '1');
+        const thermalShutdown = !['0', 'off', 'false', 'no'].includes(String(tsRaw).trim().toLowerCase());
+        elements.push({
+          type: 'VREG', name,
+          nIn: resolveNode(tokens[1]), nGnd: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
+          branch: branchCount++,
+          vOut: Math.max(0.1, parseNum(mp.VOUT ?? '5.0', 5.0)),
+          vDrop: Math.max(0.01, parseNum(mp.VDROP ?? '2.0', 2.0)),
+          rOut: Math.max(1e-4, parseNum(mp.ROUT ?? '5m', 0.005)),
+          iq: Math.max(0, parseNum(mp.IQ ?? '3.2m', 0.0032)),
+          psrrDb: Math.max(0, parseNum(mp.PSRR ?? '83', 83)),
+          fPsrr: Math.max(1, parseNum(mp.FPSRR ?? '1k', 1000)),
+          iPeak: Math.max(0.01, parseNum(mp.IPEAK ?? '2.2', 2.2)),
+          iSc: Math.max(0.005, parseNum(mp.ISC ?? '0.6', 0.6)),
+          tcVo: parseNum(mp.TCVO ?? '-0.3m', -3e-4),
+          tjMax: parseNum(mp.TJMAX ?? '150', 150),
+          thermalShutdown,
+          tJunction: 27
         });
       } else {
         const mod = modMap[tokens[4]];

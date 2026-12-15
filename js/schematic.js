@@ -328,6 +328,26 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       }
       break;
 
+    case 'VREG':
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-24, 0);
+      ctx.moveTo(24, 0); ctx.lineTo(40, 0);
+      ctx.moveTo(0, 20); ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.fillStyle = strokeColor + '20';
+      ctx.beginPath();
+      ctx.roundRect(-24, -20, 48, 40, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 8px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText('IN', -20, 3);
+      ctx.fillStyle = '#34d399';
+      ctx.fillText('OUT', 5, 3);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('GND', -8, 16);
+      break;
+
     case 'PORT':
       ctx.beginPath();
       ctx.moveTo(8, 0); ctx.lineTo(20, 0);
@@ -385,8 +405,8 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.fillStyle = isSelected ? '#00e5ff' : '#e2e8f0';
     const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'I', 'ELOAD', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
-    const lx = isVert ? comp.x + 26 : (comp.type === 'OPAMP5' ? comp.x + 14 : comp.x - 16);
-    const ly = isVert ? comp.y - 6 : (comp.type === 'OPAMP5' ? comp.y - 26 : comp.y - 18);
+    const lx = isVert ? comp.x + 26 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.x + 14 : comp.x - 16);
+    const ly = isVert ? comp.y - 6 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.y - 26 : comp.y - 18);
     ctx.fillText(comp.name, lx, ly);
 
     let valLabel = '';
@@ -405,6 +425,7 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     else if (comp.type === 'VPULSE') valLabel = `PUL ${String(pr.pulseV2 || '').replace(/V$/i, '')}V @ ${String(pr.pulseFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'I') valLabel = `${String(pr.dc || '').replace(/A$/i, '')}A`;
     else if (['D', 'DS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'SUBCKT'].includes(comp.type)) valLabel = pr.model;
+    else if (comp.type === 'VREG') valLabel = `${pr.model || '7805'} (${pr.vOut || '5'}V)`;
     else if (comp.type === 'DZ') valLabel = `${pr.model} (${pr.bv}V)`;
     else if (comp.type === 'TVS') valLabel = `${pr.model} (±${pr.bv}V)`;
     else if (comp.type === 'SW') valLabel = pr.state === 'CLOSED' ? 'ON' : 'OFF';
@@ -523,6 +544,35 @@ export function renderSchematic() {
     drawComponentSymbol(schemCtx, ghostComp, false, true);
   }
 
+  if (APP.showNotes !== false && Array.isArray(APP.notes)) {
+    for (const note of APP.notes) {
+      if (note.visible === false) continue;
+      const isSelNote = APP.selectedType === 'note' && APP.selectedId === note.id;
+      const bounds = getSchematicNoteBounds(note, schemCtx);
+      const col = note.color || '#fde047';
+      schemCtx.save();
+      schemCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      schemCtx.strokeStyle = isSelNote ? '#ffffff' : col;
+      schemCtx.lineWidth = isSelNote ? 2 : 1.2;
+      schemCtx.beginPath();
+      schemCtx.roundRect(bounds.x, bounds.y, bounds.w, bounds.h, 6);
+      schemCtx.fill();
+      schemCtx.stroke();
+
+      schemCtx.fillStyle = col;
+      schemCtx.beginPath();
+      schemCtx.roundRect(bounds.x, bounds.y, 4, bounds.h, [6, 0, 0, 6]);
+      schemCtx.fill();
+
+      schemCtx.font = '500 11px "Inter", system-ui, sans-serif';
+      schemCtx.fillStyle = '#f8fafc';
+      bounds.lines.forEach((line, idx) => {
+        schemCtx.fillText(line, bounds.x + 11, bounds.y + 17 + idx * bounds.lineH, bounds.w - 16);
+      });
+      schemCtx.restore();
+    }
+  }
+
   for (const pr of APP.probes) {
     const isSelProbe = APP.selectedType === 'probe' && APP.selectedId === pr.id;
     schemCtx.save();
@@ -593,6 +643,28 @@ export function renderSchematic() {
   }
 
   schemCtx.restore();
+}
+
+export function getSchematicNoteBounds(note, ctx = schemCtx) {
+  const lines = String(note.text || 'Nota').split(/\r?\n/);
+  let maxW = 64;
+  if (ctx) {
+    ctx.save();
+    ctx.font = '500 11px "Inter", system-ui, sans-serif';
+    for (const line of lines) {
+      const lw = ctx.measureText(line || ' ').width;
+      if (lw > maxW) maxW = lw;
+    }
+    ctx.restore();
+  } else {
+    for (const line of lines) {
+      maxW = Math.max(maxW, (line.length || 1) * 6.8);
+    }
+  }
+  const w = Math.min(280, maxW + 20);
+  const lineH = 15;
+  const h = Math.max(26, lines.length * lineH + 12);
+  return { x: note.x, y: note.y, w, h, lines, lineH };
 }
 
 export function fitSchematicToView() {

@@ -99,6 +99,8 @@
         <option value="rlc_series" class="bg-lab-panel">Circuito Resonante RLC Serie</option>
         <option value="opamp_inv" class="bg-lab-panel">Amplificador Inversor OpAmp</option>
         <option value="current_sense_lm358" class="bg-lab-panel">Sensado Corriente Shunt + LM358 (5P)</option>
+        <option value="regulador_7805_psrr" class="bg-lab-panel">Regulador 7805 + Efecto PSRR</option>
+        <option value="coil_flyback_diode" class="bg-lab-panel">Bobina + Transistor + Diodo Flyback</option>
         <option value="bjt_ce" class="bg-lab-panel">Amplificador Emisor Común BJT</option>
         <option value="diode_iv" class="bg-lab-panel">Curva Característica I-V Diodo</option>
       </select>
@@ -124,7 +126,8 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
       </button>
       <button id="btnClear" title="Limpiar Esquema" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 text-xs hidden sm:flex items-center gap-1 transition">
-        Nuevo
+        <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        <span>Nuevo</span>
       </button>
       <div class="h-5 w-[1px] bg-lab-border mx-0.5 hidden sm:block"></div>
       <button id="btnOpenComponentStudio" title="Suite para crear componentes desde datasheet o curvas" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-1 transition">
@@ -139,8 +142,8 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <span class="hidden lg:inline">Enlace Altium</span>
       </button>
-      <button id="btnExportModal" title="Importar / Exportar JSON o SPICE" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 text-xs flex items-center gap-1 transition">
-        <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+      <button id="btnExportModal" title="Gestión de Proyecto: Importar / Exportar JSON, SPICE o Bloques" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 text-xs flex items-center gap-1 transition">
+        <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         <span class="hidden md:inline">Archivo</span>
       </button>
       <!-- Botón Ejecutar Simulación -->
@@ -192,6 +195,14 @@
           <button data-probe-mode="P" class="probe-mode-btn py-1 rounded text-[10px] font-mono font-bold border border-lab-border bg-lab-surface text-slate-400 hover:text-white" title="Sonda de Potencia (W)">P</button>
           <button data-probe-mode="T" class="probe-mode-btn py-1 rounded text-[10px] font-mono font-bold border border-lab-border bg-lab-surface text-slate-400 hover:text-white" title="Sonda de Temperatura (°C)">T°</button>
         </div>
+
+        <button data-tool="note" class="tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Añadir Nota en Esquema (N)">
+          <svg class="w-5 h-5 shrink-0 text-yellow-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <div class="hidden sm:block overflow-hidden">
+            <div class="text-xs font-medium truncate">Nota Esquema</div>
+            <div class="text-[10px] text-slate-500">Anotar [N]</div>
+          </div>
+        </button>
       </div>
 
       <!-- Lista de Componentes Electrónicos -->
@@ -244,6 +255,11 @@
             Centrar
           </button>
           <div class="w-[1px] h-4 bg-lab-border"></div>
+          <label title="Mostrar u ocultar notas en el esquema" class="flex items-center gap-1 px-2 py-1 hover:bg-lab-surface rounded-lg text-[11px] text-yellow-200 cursor-pointer">
+            <input type="checkbox" id="chkShowSchemNotes" checked class="accent-yellow-400 rounded">
+            <span>Notas</span>
+          </label>
+          <div class="w-[1px] h-4 bg-lab-border"></div>
           <button id="btnToggleScope" title="Mostrar/Ocultar Osciloscopio" class="px-2 py-1 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 rounded-lg text-[11px] font-medium">
             Osciloscopio
           </button>
@@ -268,6 +284,14 @@
 
           <!-- Controles de Escala y Cursores -->
           <div class="flex items-center gap-2 shrink-0">
+            <button id="btnAddScopeNote" title="Añadir nota anclada a una traza (también con doble clic sobre la gráfica)" class="px-2 py-0.5 rounded-lg bg-lab-panel hover:bg-slate-800 border border-yellow-500/40 text-[11px] text-yellow-200 font-medium flex items-center gap-1 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 text-yellow-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="17" x2="12" y2="11"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+              <span>Nota</span>
+            </button>
+            <label title="Mostrar u ocultar notas sobre las trazas" class="flex items-center gap-1 text-[11px] text-yellow-200 cursor-pointer bg-lab-panel px-2 py-0.5 rounded border border-lab-border">
+              <input type="checkbox" id="chkShowScopeNotes" checked class="accent-yellow-400 rounded">
+              <span>Notas</span>
+            </label>
             <label class="flex items-center gap-1 text-[11px] text-slate-300 cursor-pointer bg-lab-panel px-2 py-0.5 rounded border border-lab-border">
               <input type="checkbox" id="chkCursors" checked class="accent-cyan-400 rounded">
               <span>Cursores</span>
@@ -330,6 +354,7 @@
           </div>
           <p class="text-xs font-medium text-slate-300">Ningún elemento seleccionado</p>
           <p class="text-[11px] text-slate-500">Haz clic sobre cualquier componente en el esquema para editar sus parámetros físicos y eléctricos.</p>
+          <div id="projectNotesList" class="text-left space-y-2 pt-3 border-t border-lab-border/80 mt-4"></div>
         </div>
 
         <div id="componentEditor" class="hidden space-y-3">
@@ -338,8 +363,9 @@
               <div id="propCompTitle" class="font-bold text-cyan-400 text-sm">Resistencia (R1)</div>
               <div id="propCompNodes" class="text-[11px] font-mono text-slate-400">Nodos: N001, 0</div>
             </div>
-            <button id="btnPropRotate" class="px-2 py-1 rounded bg-lab-panel border border-lab-border hover:border-cyan-400/50 text-xs text-slate-200">
-              Rotar 90°
+            <button id="btnPropRotate" class="px-2.5 py-1 rounded-lg bg-lab-panel hover:bg-slate-800 border border-lab-border hover:border-cyan-400/50 text-xs text-slate-200 flex items-center gap-1.5 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 text-cyan-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>Rotar 90°</span>
             </button>
           </div>
 
@@ -373,8 +399,9 @@
             <span class="text-xs font-semibold text-cyan-400 block">Librerías SPICE (.MODEL)</span>
             <span class="text-[10px] text-slate-400">Modelos cargados y disponibles para asignar</span>
           </div>
-          <label class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-700 border border-lab-border text-[11px] text-cyan-300 cursor-pointer transition">
-            <span>+ Cargar .LIB</span>
+          <label class="px-2.5 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-cyan-500/40 text-[11px] text-cyan-300 font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Cargar .LIB</span>
             <input type="file" id="fileLibInput" accept=".lib,.mod,.cir,.txt,.spice" class="hidden">
           </label>
         </div>
@@ -384,23 +411,27 @@
           <textarea id="spiceLibraryEditor" rows="7" spellcheck="false" class="w-full bg-[#070a10] border border-lab-border rounded-lg p-2 font-mono text-[10.5px] text-amber-300 focus:border-cyan-400 focus:outline-none leading-relaxed"></textarea>
           <div class="flex justify-between items-center pt-1">
             <button id="btnResetLibs" class="text-[11px] text-slate-400 hover:text-slate-200 underline">Restaurar fábrica</button>
-            <button id="btnParseLibs" class="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition">
-              Aplicar Librería
+            <button id="btnParseLibs" class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Aplicar Librería</span>
             </button>
           </div>
         </div>
 
         <!-- Copia de seguridad y restauración de librería -->
-        <div class="bg-lab-surface/60 border border-lab-border rounded-lg p-2 space-y-1.5">
+        <div class="bg-lab-surface/60 border border-lab-border rounded-lg p-2.5 space-y-2">
           <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Copia de Seguridad de Librería</div>
           <div class="grid grid-cols-3 gap-1.5">
-            <button id="btnExportLibJSON" title="Descargar toda la librería en formato JSON" class="px-2 py-1 rounded bg-lab-panel hover:bg-slate-800 border border-lab-border text-[11px] text-cyan-300 font-medium transition">
-              Guardar .JSON
+            <button id="btnExportLibJSON" title="Guardar toda la librería en formato .JSON" class="px-2 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-cyan-500/40 text-[11px] text-cyan-300 font-medium flex items-center justify-center gap-1 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>.JSON</span>
             </button>
-            <button id="btnExportLibLIB" title="Descargar toda la librería en formato SPICE .LIB" class="px-2 py-1 rounded bg-lab-panel hover:bg-slate-800 border border-lab-border text-[11px] text-emerald-300 font-medium transition">
-              Guardar .LIB
+            <button id="btnExportLibLIB" title="Guardar toda la librería en formato SPICE .LIB" class="px-2 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-emerald-500/40 text-[11px] text-emerald-300 font-medium flex items-center justify-center gap-1 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>.LIB</span>
             </button>
-            <label title="Restaurar librería completa desde .JSON o .LIB" class="px-2 py-1 rounded bg-lab-panel hover:bg-slate-800 border border-amber-500/40 text-[11px] text-amber-300 font-medium text-center cursor-pointer transition">
+            <label title="Restaurar librería completa desde .JSON o .LIB" class="px-2 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-amber-500/40 text-[11px] text-amber-300 font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
               <span>Restaurar</span>
               <input type="file" id="fileRestoreLibInput" accept=".json,.lib,.mod,.txt,.spice" class="hidden">
             </label>
@@ -524,8 +555,14 @@
         <div class="flex items-center justify-between">
           <span class="text-xs font-semibold text-slate-300">Netlist SPICE Generado</span>
           <div class="flex gap-1.5">
-            <button id="btnCopyNetlist" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-700 border border-lab-border text-[11px] text-cyan-300">Copiar</button>
-            <button id="btnRunCustomNetlist" class="px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-[11px] text-cyan-300 font-medium">Simular Texto</button>
+            <button id="btnCopyNetlist" class="px-2.5 py-1 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-[11px] text-cyan-300 font-medium flex items-center gap-1 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Copiar</span>
+            </button>
+            <button id="btnRunCustomNetlist" class="px-2.5 py-1 rounded-lg bg-lab-surface hover:bg-slate-800 border border-emerald-500/40 text-[11px] text-emerald-300 font-medium flex items-center gap-1 whitespace-nowrap transition">
+              <svg class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span>Simular</span>
+            </button>
           </div>
         </div>
         <p class="text-[11px] text-slate-400">Sincronizado automáticamente con el esquemático. También puedes editar líneas SPICE manualmente y simularlas.</p>
@@ -800,27 +837,39 @@
         <button id="btnCloseModal" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <button id="btnDownloadJSON" class="p-3 rounded-xl bg-lab-surface hover:bg-slate-800 border border-lab-border text-left transition">
-          <div class="font-semibold text-cyan-400 text-xs">Exportar Esquema (.JSON)</div>
-          <div class="text-[11px] text-slate-400 mt-0.5">Guarda posición, cables y valores.</div>
+        <button id="btnDownloadJSON" class="p-3 rounded-xl bg-lab-surface hover:bg-slate-800 border border-cyan-500/30 text-left transition">
+          <div class="font-semibold text-cyan-400 text-xs flex items-center gap-1.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            <span>Exportar Esquema (.JSON)</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Guarda posición, cables, valores y notas.</div>
         </button>
-        <button id="btnDownloadCIR" class="p-3 rounded-xl bg-lab-surface hover:bg-slate-800 border border-lab-border text-left transition">
-          <div class="font-semibold text-emerald-400 text-xs">Exportar Netlist (.CIR)</div>
-          <div class="text-[11px] text-slate-400 mt-0.5">Compatible con LTspice / Ngspice.</div>
+        <button id="btnDownloadCIR" class="p-3 rounded-xl bg-lab-surface hover:bg-slate-800 border border-emerald-500/30 text-left transition">
+          <div class="font-semibold text-emerald-400 text-xs flex items-center gap-1.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
+            <span>Exportar Netlist (.CIR)</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Compatible con LTspice / Ngspice.</div>
         </button>
       </div>
-      <button id="btnIoOpenShare" class="w-full p-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-left transition flex items-center justify-between">
+      <button id="btnIoOpenShare" class="w-full p-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-left transition flex items-center justify-between gap-2">
         <div>
-          <div class="font-semibold text-amber-300 text-xs">Generar Enlace URL para Altium</div>
-          <div class="text-[11px] text-slate-400">Incluye esquema, simulación, sondas y modelos personalizados.</div>
+          <div class="font-semibold text-amber-300 text-xs flex items-center gap-1.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>Generar Enlace URL para Altium</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Incluye esquema, simulación, sondas y modelos personalizados.</div>
         </div>
-        <span class="text-amber-300 font-mono text-xs">&rarr;</span>
+        <span class="text-amber-300 font-mono text-xs shrink-0">&rarr;</span>
       </button>
       <div class="space-y-1.5 pt-2 border-t border-lab-border">
         <label class="text-xs font-medium text-purple-300">Guardar esquema actual como bloque reutilizable (.SUBCKT → Others):</label>
         <div class="flex gap-2">
           <input type="text" id="subcktNameInput" placeholder="Nombre del bloque (ej. MI_FILTRO)" class="flex-1 bg-[#070a10] border border-lab-border rounded-lg px-2.5 py-1.5 font-mono text-xs text-white focus:border-purple-400 focus:outline-none">
-          <button id="btnSaveAsSubckt" class="px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-slate-950 font-bold text-xs shrink-0">Crear Bloque</button>
+          <button id="btnSaveAsSubckt" class="px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-slate-950 font-bold text-xs shrink-0 flex items-center gap-1.5 transition">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span>Crear Bloque</span>
+          </button>
         </div>
         <p class="text-[10px] text-slate-400">Usa componentes <strong class="text-purple-300">PORT</strong> para definir los pines externos (si no hay ninguno, se exportarán los nodos activos).</p>
       </div>
@@ -829,8 +878,14 @@
         <input type="file" id="fileCircuitJsonInput" accept=".json,application/json" class="hidden">
         <textarea id="importJsonArea" rows="4" placeholder='Pega aquí el contenido JSON exportado o pulsa "Cargar JSON" para elegir un archivo de tu PC...' class="w-full bg-[#070a10] border border-lab-border rounded-lg p-2 font-mono text-[11px] text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
         <div class="flex justify-end gap-2">
-          <button id="btnPickJsonFile" type="button" class="px-3 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300 font-semibold text-xs">Seleccionar archivo...</button>
-          <button id="btnImportJSON" class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs">Cargar JSON</button>
+          <button id="btnPickJsonFile" type="button" class="px-3 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300 font-semibold text-xs flex items-center gap-1.5 transition">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>Seleccionar archivo...</span>
+          </button>
+          <button id="btnImportJSON" class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Cargar JSON</span>
+          </button>
         </div>
       </div>
     </div>
@@ -984,23 +1039,23 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261215l",
-    "./js/state.js": "./js/state.js?v=20261215l",
-    "./js/components.js": "./js/components.js?v=20261215l",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215l",
-    "./js/solver.js": "./js/solver.js?v=20261215l",
-    "./js/topology.js": "./js/topology.js?v=20261215l",
-    "./js/schematic.js": "./js/schematic.js?v=20261215l",
-    "./js/scope.js": "./js/scope.js?v=20261215l",
-    "./js/presets.js": "./js/presets.js?v=20261215l",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215l",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261215l",
-    "./js/share-link.js": "./js/share-link.js?v=20261215l",
-    "./js/optimizer.js": "./js/optimizer.js?v=20261215l",
-    "./js/main.js": "./js/main.js?v=20261215l"
+    "./js/utils.js": "./js/utils.js?v=20261215n",
+    "./js/state.js": "./js/state.js?v=20261215n",
+    "./js/components.js": "./js/components.js?v=20261215n",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215n",
+    "./js/solver.js": "./js/solver.js?v=20261215n",
+    "./js/topology.js": "./js/topology.js?v=20261215n",
+    "./js/schematic.js": "./js/schematic.js?v=20261215n",
+    "./js/scope.js": "./js/scope.js?v=20261215n",
+    "./js/presets.js": "./js/presets.js?v=20261215n",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215n",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215n",
+    "./js/share-link.js": "./js/share-link.js?v=20261215n",
+    "./js/optimizer.js": "./js/optimizer.js?v=20261215n",
+    "./js/main.js": "./js/main.js?v=20261215n"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261215l"></script>
+<script type="module" src="./js/main.js?v=20261215n"></script>
 </body>
 </html>
