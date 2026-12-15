@@ -204,6 +204,7 @@ export function buildDiodeModelText({
   cjo = 15e-12,
   eg = 1.11,
   dir = 'UNI',
+  rthJa = null,
   externalLib = false
 }) {
   const cleanName = sanitizeSpiceName(name, 'D_CUSTOM');
@@ -217,13 +218,14 @@ export function buildDiodeModelText({
     `EG=${Number(eg).toFixed(2)}`
   ];
   if (subType === 'TVS') params.push(`DIR=${dir === 'BI' ? 'BI' : 'UNI'}`);
+  if (Number.isFinite(rthJa) && rthJa > 0) params.push(`RTHJA=${formatSpiceCompact(rthJa)}`);
 
   if (!externalLib) {
     const modelType = ['D', 'DZ', 'DS', 'TVS'].includes(subType) ? subType : 'D';
     return `.MODEL ${cleanName} ${modelType}(${params.join(' ')})`;
   }
 
-  const stdParams = params.filter(p => !p.startsWith('DIR='));
+  const stdParams = params.filter(p => !p.startsWith('DIR=') && !p.startsWith('RTHJA='));
   const lines = [
     `* WebSPICE Component Studio — Diode Model (${subType})`,
     `.SUBCKT ${cleanName} 1 2`,
@@ -249,7 +251,8 @@ export function computeElectrolyticParams({
   tRatedC = 105,
   vRatedInput = '25',
   eslInput = '0',
-  deltaTRated = 10
+  deltaTRated = 10,
+  rthJaOverride = null
 }) {
   const cVal = Math.max(1e-12, parseSpiceValue(cInput));
   const fTanHz = Math.max(1, parseSpiceValue(fTanInput));
@@ -263,10 +266,11 @@ export function computeElectrolyticParams({
   const zAtF = Math.hypot(esr, xcAtF);
   const pMax = iRipple * iRipple * esr;
   const rthEst = pMax > 1e-6 ? (Math.max(1, Number(deltaTRated) || 10) / pMax) : 45;
+  const rthFinal = Number.isFinite(rthJaOverride) && rthJaOverride > 0 ? rthJaOverride : rthEst;
   const fRes = eslVal > 0 ? 1 / (2 * Math.PI * Math.sqrt(cVal * eslVal)) : null;
 
   const cleanName = sanitizeSpiceName(name, 'CAP_EL_CUSTOM');
-  const nativeModel = `.MODEL ${cleanName} C(C=${formatSpiceCompact(cVal)} ESR=${formatSpiceCompact(esr)} VRATED=${formatSpiceCompact(vRated)} IRIPPLE=${formatSpiceCompact(iRipple)} TRATED=${Number(tRatedC) || 105})`;
+  const nativeModel = `.MODEL ${cleanName} C(C=${formatSpiceCompact(cVal)} ESR=${formatSpiceCompact(esr)} VRATED=${formatSpiceCompact(vRated)} IRIPPLE=${formatSpiceCompact(iRipple)} TRATED=${Number(tRatedC) || 105} RTHJA=${formatSpiceCompact(rthFinal)})`;
 
   const extLines = [
     `* WebSPICE Component Studio — Electrolytic Capacitor`,
@@ -318,7 +322,8 @@ export function computeTransformerParams({
   fTestInput = '50',
   zccInput = '',
   coreType = 'laminated',
-  iMagPct = 6
+  iMagPct = 6,
+  rthJa = 28
 }) {
   const vp = Math.max(0.1, Number(vpRms) || 230);
   const vs = Math.max(0.1, Number(vsRms) || 12);
@@ -367,7 +372,8 @@ export function computeTransformerParams({
   const effPct = (vaVal / (vaVal + pCu)) * 100;
 
   const cleanName = sanitizeSpiceName(name, 'XFMR_CUSTOM');
-  const nativeModel = `.MODEL ${cleanName} XFMR(LP=${formatSpiceCompact(lp)} LS=${formatSpiceCompact(ls)} K=${k.toFixed(5)} RP=${formatSpiceCompact(rp)} RS=${formatSpiceCompact(rs)})`;
+  const rthPart = Number.isFinite(rthJa) && rthJa > 0 ? ` RTHJA=${formatSpiceCompact(rthJa)}` : '';
+  const nativeModel = `.MODEL ${cleanName} XFMR(LP=${formatSpiceCompact(lp)} LS=${formatSpiceCompact(ls)} K=${k.toFixed(5)} RP=${formatSpiceCompact(rp)} RS=${formatSpiceCompact(rs)}${rthPart})`;
 
   const externalLibText = [
     `* WebSPICE Component Studio — Transformer Model (${vp}V -> ${vs}V, ${vaVal}VA)`,

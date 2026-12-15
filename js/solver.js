@@ -4,7 +4,7 @@
 
 import { parseSpiceValue } from './utils.js';
 import { APP, getAmbientTempC, getThermalVoltage } from './state.js';
-import { DEFAULT_RTH_JA } from './components.js';
+import { DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS } from './components.js';
 
 export function solveLinearSystem(A, b) {
   const n = b.length;
@@ -266,18 +266,22 @@ export function evalBjtEbersMoll(el, vB, vC, vE, Vt) {
   return { pol, vbe: vbeRaw, vbc: vbcRaw, vce, gpi, gmu, gm, gmr, go, iBE, iBC, iT, ib, ic };
 }
 
-export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null) {
+export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0) {
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
   const byComp = {};
-  const addMetric = (compName, compType, current, power) => {
+  const addMetric = (compName, compType, current, power, elObj = null) => {
     const base = compName.includes('_') && !APP.components.some(c => c.name === compName)
       ? compName.split('_')[0]
       : compName;
-    if (!byComp[base]) byComp[base] = { i: 0, p: 0, type: compType };
+    if (!byComp[base]) byComp[base] = { i: 0, p: 0, type: compType, rthJa: null, tauTh: null };
     byComp[base].p += Math.abs(power);
     if (byComp[base].i === 0 || Math.abs(current) > Math.abs(byComp[base].i)) {
       byComp[base].i = current;
+    }
+    if (elObj) {
+      if (Number.isFinite(elObj.rthJa)) byComp[base].rthJa = elObj.rthJa;
+      if (Number.isFinite(elObj.tauTh)) byComp[base].tauTh = elObj.tauTh;
     }
   };
 
@@ -286,33 +290,32 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null) 
     if (el.type === 'R') {
       const v = vN(el.n1) - vN(el.n2);
       const i = v / el.val;
-      addMetric(el.name, 'R', i, v * i);
+      addMetric(el.name, 'R', i, v * i, el);
     } else if (el.type === 'C') {
-      const v = vN(el.n1) - vN(el.n2);
       const i = isDC ? 0 : (el.iCur !== undefined ? el.iCur : el.iPrev || 0);
-      const pDiss = (el.esr || 0) > 0 ? i * i * el.esr : Math.abs(v * i);
-      addMetric(el.name, 'C', i, pDiss);
+      const pDiss = i * i * (el.esr || 0);
+      addMetric(el.name, 'C', i, pDiss, el);
     } else if (el.type === 'L') {
       const i = xSol[circuit.numNodes + el.branch] || 0;
-      addMetric(el.name, 'L', i, i * i * el.esr);
+      addMetric(el.name, 'L', i, i * i * el.esr, el);
     } else if (el.type === 'XFMR') {
       const ip = xSol[circuit.numNodes + el.bP] || 0;
       const is = xSol[circuit.numNodes + el.bS] || 0;
-      addMetric(el.name, 'XFMR', ip, ip * ip * el.rp + is * is * el.rs);
+      addMetric(el.name, 'XFMR', ip, ip * ip * el.rp + is * is * el.rs, el);
     } else if (el.type === 'V') {
       const v = vN(el.n1) - vN(el.n2);
       const i = xSol[circuit.numNodes + el.branch] || 0;
-      addMetric(el.name, 'V', i, Math.abs(v * i));
+      addMetric(el.name, 'V', i, Math.abs(v * i), el);
     } else if (el.type === 'I') {
       const v = vN(el.n1) - vN(el.n2);
-      addMetric(el.name, 'I', el.dc, Math.abs(v * el.dc));
+      addMetric(el.name, 'I', el.dc, Math.abs(v * el.dc), el);
     } else if (el.type === 'D') {
       const vd = vN(el.n1) - vN(el.n2);
       const { id } = evalDiode(el, vd, Vt);
-      addMetric(el.name, 'D', id, vd * id);
+      addMetric(el.name, 'D', id, vd * id, el);
     } else if (el.type === 'NPN' || el.type === 'PNP') {
       const m = evalBjtEbersMoll(el, vN(el.nB), vN(el.nC), vN(el.nE), Vt);
-      addMetric(el.name, el.type, m.ic, Math.abs(m.vce * m.pol * m.ic + m.vbe * m.pol * m.ib));
+      addMetric(el.name, el.type, m.ic, Math.abs(m.vce * m.pol * m.ic + m.vbe * m.pol * m.ib), el);
     } else if (el.type === 'NMOS' || el.type === 'PMOS') {
       const pol = el.type === 'NMOS' ? 1 : -1;
       const vG = vN(el.nG), vD = vN(el.nD), vS = vN(el.nS);
@@ -328,7 +331,7 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null) 
           : 0.5 * el.beta * vov * vov * (1 + el.lambda * vds);
       }
       const ids = pol * revDir * idsNorm;
-      addMetric(el.name, el.type, ids, Math.abs((vD - vS) * ids));
+      addMetric(el.name, el.type, ids, Math.abs((vD - vS) * ids), el);
     } else if (el.type === 'NJF' || el.type === 'PJF') {
       const pol = el.type === 'NJF' ? 1 : -1;
       const vG = vN(el.nG), vD = vN(el.nD), vS = vN(el.nS);
@@ -344,29 +347,53 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null) 
           : el.beta * vov * vov * (1 + el.lambda * vds);
       }
       const ids = pol * revDir * idsNorm;
-      addMetric(el.name, el.type, ids, Math.abs((vD - vS) * ids));
+      addMetric(el.name, el.type, ids, Math.abs((vD - vS) * ids), el);
     } else if (el.type === 'SW') {
       const v = vN(el.n1) - vN(el.n2);
       const g = el.state ? (1 / el.ron) : (1 / el.roff);
-      addMetric(el.name, 'SW', v * g, Math.abs(v * v * g));
+      addMetric(el.name, 'SW', v * g, Math.abs(v * v * g), el);
     } else if (el.type === 'ELOAD') {
       const v = vN(el.n1) - vN(el.n2);
       const { i } = evalElectronicLoad(el, v);
-      addMetric(el.name, 'ELOAD', i, Math.abs(v * i));
+      addMetric(el.name, 'ELOAD', i, Math.abs(v * i), el);
     } else if (el.type === 'OPAMP') {
       const iOut = xSol[circuit.numNodes + el.branch] || 0;
       const vOut = vN(el.nOut);
-      addMetric(el.name, 'OPAMP', iOut, Math.abs((el.vSat - Math.abs(vOut)) * iOut));
+      addMetric(el.name, 'OPAMP', iOut, Math.abs((el.vSat - Math.abs(vOut)) * iOut), el);
     }
   }
 
   const out = {};
   for (const [cName, m] of Object.entries(byComp)) {
     const compObj = APP.components.find(c => c.name === cName);
-    const rth = DEFAULT_RTH_JA[compObj?.type || m.type] ?? 55;
+    const pkgPreset = compObj?.props?.pkg ? PACKAGE_THERMAL_PRESETS[compObj.props.pkg] : null;
+    const propRth = compObj?.props?.rthJa !== undefined && compObj.props.rthJa !== ''
+      ? parseSpiceValue(compObj.props.rthJa)
+      : NaN;
+    const rth = m.rthJa !== null
+      ? m.rthJa
+      : (Number.isFinite(propRth) && propRth >= 0
+        ? propRth
+        : (pkgPreset?.rthJa ?? DEFAULT_RTH_JA[compObj?.type || m.type] ?? 55));
+
+    const propTau = compObj?.props?.tauTh !== undefined && compObj.props.tauTh !== ''
+      ? parseSpiceValue(compObj.props.tauTh)
+      : NaN;
+    const tau = m.tauTh !== null
+      ? m.tauTh
+      : (Number.isFinite(propTau) && propTau >= 0 ? propTau : 0);
+
+    const tSteady = tAmb + m.p * rth;
+    let tFinal = tSteady;
+    if (thermalState && tau > 0 && dt > 0) {
+      const prevT = thermalState[cName] !== undefined ? thermalState[cName] : tSteady;
+      tFinal = (prevT + (dt / tau) * tSteady) / (1 + dt / tau);
+    }
+    if (thermalState) thermalState[cName] = tFinal;
+
     out[`I(${cName})`] = m.i;
     out[`P(${cName})`] = m.p;
-    out[`T(${cName})`] = tAmb + m.p * rth;
+    out[`T(${cName})`] = tFinal;
   }
   return out;
 }
@@ -877,6 +904,7 @@ export function runCircuitAnalysis(circuit, config) {
     const times = [];
     const traces = { '0': [] };
     circuit.nodeNames.forEach(n => { traces[n] = []; });
+    const thermalState = {};
 
     let xCur = [...opSol.x];
     for (let s = 0; s <= steps; s++) {
@@ -937,7 +965,7 @@ export function runCircuitAnalysis(circuit, config) {
         }
       }
 
-      const metrics = computeElementMetrics(circuit, xCur, s === 0, ambientTempC);
+      const metrics = computeElementMetrics(circuit, xCur, s === 0 && !useUic, ambientTempC, thermalState, s === 0 ? 0 : dt);
       for (const [k, v] of Object.entries(metrics)) {
         if (!traces[k]) traces[k] = [];
         traces[k].push(v);

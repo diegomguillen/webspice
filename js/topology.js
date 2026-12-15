@@ -274,6 +274,7 @@ export function buildCircuitElementsFromSchematic() {
 
   for (const c of APP.components) {
     if (c.type === 'GND' || c.type === 'PORT') continue;
+    const prevLen = elements.length;
     const pins = getComponentWorldPins(c);
     const nodes = pins.map(p => {
       const nName = APP.nodeMap[pointKey(p.x, p.y)] || '0';
@@ -395,6 +396,15 @@ export function buildCircuitElementsFromSchematic() {
         gain: parseSpiceValue(p.gain || '100k'),
         vSat: parseSpiceValue(p.vSat || '13.5')
       });
+    }
+
+    const rthParsed = p.rthJa !== undefined && p.rthJa !== '' ? parseSpiceValue(p.rthJa) : NaN;
+    const tauParsed = p.tauTh !== undefined && p.tauTh !== '' ? parseSpiceValue(p.tauTh) : NaN;
+    if (Number.isFinite(rthParsed) || Number.isFinite(tauParsed)) {
+      for (let ei = prevLen; ei < elements.length; ei++) {
+        if (Number.isFinite(rthParsed) && rthParsed >= 0) elements[ei].rthJa = rthParsed;
+        if (Number.isFinite(tauParsed) && tauParsed >= 0) elements[ei].tauTh = tauParsed;
+      }
     }
   }
 

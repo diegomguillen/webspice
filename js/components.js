@@ -11,6 +11,28 @@ export const DEFAULT_RTH_JA = {
   V: 0, V1P: 0, I: 0, C: 45
 };
 
+export const PACKAGE_THERMAL_PRESETS = {
+  AUTO: { label: 'Por defecto (según familia)', rthJa: null, tauTh: 10 },
+  SMD_0402: { label: 'SMD 0402 (350 °C/W)', rthJa: 350, tauTh: 0.5 },
+  SMD_0603: { label: 'SMD 0603 (250 °C/W)', rthJa: 250, tauTh: 1.0 },
+  SMD_0805: { label: 'SMD 0805 (180 °C/W)', rthJa: 180, tauTh: 2.0 },
+  SMD_1206: { label: 'SMD 1206 (120 °C/W)', rthJa: 120, tauTh: 3.5 },
+  SOD_123: { label: 'SOD-123 (220 °C/W)', rthJa: 220, tauTh: 2.5 },
+  SOT_23: { label: 'SOT-23 (200 °C/W)', rthJa: 200, tauTh: 3.0 },
+  SMA: { label: 'SMA / DO-214AC (95 °C/W)', rthJa: 95, tauTh: 10 },
+  SMB: { label: 'SMB / DO-214AA (75 °C/W)', rthJa: 75, tauTh: 15 },
+  SMC: { label: 'SMC / DO-214AB (55 °C/W)', rthJa: 55, tauTh: 25 },
+  DO_41: { label: 'Axial DO-41 (50 °C/W)', rthJa: 50, tauTh: 18 },
+  TO_92: { label: 'TO-92 (160 °C/W)', rthJa: 160, tauTh: 8 },
+  TO_220_AIR: { label: 'TO-220 al aire (62 °C/W)', rthJa: 62, tauTh: 45 },
+  TO_220_HS: { label: 'TO-220 + Disipador (15 °C/W)', rthJa: 15, tauTh: 90 },
+  TO_247_HS: { label: 'TO-247 + Disipador (10 °C/W)', rthJa: 10, tauTh: 120 },
+  EL_8X11: { label: 'Electrolítico Ø8×11 (65 °C/W)', rthJa: 65, tauTh: 60 },
+  EL_12X20: { label: 'Electrolítico Ø12.5×20 (35 °C/W)', rthJa: 35, tauTh: 110 },
+  XFMR_PCB: { label: 'Transformador PCB ~10VA (28 °C/W)', rthJa: 28, tauTh: 150 },
+  CUSTOM: { label: 'Personalizado', rthJa: null, tauTh: null }
+};
+
 export const COMPONENT_DEFS = {
   GND: {
     label: 'Tierra (GND)',

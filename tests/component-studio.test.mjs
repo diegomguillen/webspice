@@ -110,3 +110,20 @@ test('Component Studio: cálculo de transformador desde Rp, Rs, |Zp|(f), tension
   const vRmsSec = vPeakSec / Math.SQRT2;
   assert.ok(Math.abs(vRmsSec - 12) < 0.8, `Esperado ~12 Vrms, obtenido ${vRmsSec.toFixed(2)} Vrms`);
 });
+
+test('Sonda térmica: RTHJA personalizado por encapsulado e inercia térmica TAUTH en .TRAN', () => {
+  // 1. Mismo circuito (10V sobre 100 Ohm -> P = 1W) en SMD 0402 (RTHJA=350) vs TO-220+Disipador (RTHJA=15)
+  const netHot = `V1 in 0 DC 10\nR1 in 0 100 RTHJA=350\n.OP\n.END`;
+  const netCool = `V1 in 0 DC 10\nR1 in 0 100 RTHJA=15\n.OP\n.END`;
+  const resHot = runCircuitAnalysis(parseNetlistTextToCircuit(netHot).circuit, { simType: 'OP', ambientTempC: 27 });
+  const resCool = runCircuitAnalysis(parseNetlistTextToCircuit(netCool).circuit, { simType: 'OP', ambientTempC: 27 });
+  assert.ok(Math.abs(resHot.simResult.traces['T(R1)'][0] - 377) < 0.5);
+  assert.ok(Math.abs(resCool.simResult.traces['T(R1)'][0] - 42) < 0.5);
+
+  // 2. Pulso corto de 10W (100V sobre 1k -> P=10W durante 1ms) con RTHJA=100 y TAUTH=0.1s (inercia térmica)
+  // Sin inercia alcanzaría 27 + 10*100 = 1027C; con TAUTH=0.1s en 1ms sube ~ 10*100*(1 - e^-0.01) ~ 10C -> ~37C
+  const netPulse = `V1 in 0 PULSE(0 100 100u 1u 1u 1m 10m)\nR1 in 0 1k RTHJA=100 TAUTH=0.1\n.TRAN 20u 2m\n.END`;
+  const resPulse = runCircuitAnalysis(parseNetlistTextToCircuit(netPulse).circuit, { simType: 'TRAN', tranStep: '20u', tranStop: '2m', ambientTempC: 27 });
+  const tMax = Math.max(...resPulse.simResult.traces['T(R1)']);
+  assert.ok(tMax > 33 && tMax < 42, `Esperado ~37°C con inercia térmica 0.1s, obtenido ${tMax.toFixed(2)}°C`);
+});

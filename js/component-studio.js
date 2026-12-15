@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { parseSpiceValue } from './utils.js';
+import { PACKAGE_THERMAL_PRESETS } from './components.js';
 import { parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis } from './solver.js';
 import {
@@ -562,6 +563,11 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
     renderOverlay();
   }
 
+  const getRthVal = () => {
+    const v = parseSpiceValue(document.getElementById('csRthJa').value);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+
   function updateDiodePreviewText() {
     const ext = document.getElementById('csPreviewExt').checked;
     const text = buildDiodeModelText({
@@ -575,6 +581,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       cjo: 15e-12,
       eg: parseFloat(document.getElementById('csParEG').value) || 1.11,
       dir: document.getElementById('csTvsDir').value,
+      rthJa: getRthVal(),
       externalLib: ext
     });
     document.getElementById('csModelPreview').value = text;
@@ -589,7 +596,8 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       iRippleInput: document.getElementById('csCapRipple').value,
       tRatedC: parseFloat(document.getElementById('csCapTemp').value),
       vRatedInput: document.getElementById('csCapV').value,
-      eslInput: document.getElementById('csCapESL').value
+      eslInput: document.getElementById('csCapESL').value,
+      rthJaOverride: getRthVal()
     });
     st.lastCap = res;
     document.getElementById('csCapResults').innerHTML = `
@@ -613,7 +621,8 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       zpInput: document.getElementById('csXfZp').value,
       fTestInput: document.getElementById('csXfFreq').value,
       zccInput: document.getElementById('csXfZcc').value,
-      coreType: document.getElementById('csXfCore').value
+      coreType: document.getElementById('csXfCore').value,
+      rthJa: getRthVal()
     });
     st.lastXfmr = res;
     document.getElementById('csXfResults').innerHTML = `
@@ -797,10 +806,16 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
 
       if (st.tab === 'cap' && /^LED_|ZENER_|XFMR_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'CAP_100u_EL';
+        document.getElementById('csPkgSelect').value = 'EL_8X11';
+        document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.EL_8X11.rthJa);
       } else if (st.tab === 'xfmr' && /^LED_|ZENER_|CAP_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'XFMR_230_12V';
+        document.getElementById('csPkgSelect').value = 'XFMR_PCB';
+        document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.XFMR_PCB.rthJa);
       } else if (st.tab === 'diode' && /^CAP_|XFMR_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'LED_CUSTOM';
+        document.getElementById('csPkgSelect').value = 'SMD_0805';
+        document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.SMD_0805.rthJa);
       }
 
       refreshAllOutputs();
@@ -1014,6 +1029,27 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
     else if (st.tab === 'cap') refreshCapOutputs();
     else refreshXfmrOutputs();
   });
+
+  const pkgSel = document.getElementById('csPkgSelect');
+  Object.entries(PACKAGE_THERMAL_PRESETS).forEach(([k, cfg]) => {
+    if (k === 'AUTO') return;
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = cfg.label;
+    if (k === 'SMD_0805') opt.selected = true;
+    pkgSel.appendChild(opt);
+  });
+  pkgSel.addEventListener('change', () => {
+    const preset = PACKAGE_THERMAL_PRESETS[pkgSel.value];
+    if (preset && preset.rthJa !== null) {
+      document.getElementById('csRthJa').value = String(preset.rthJa);
+    }
+    refreshAllOutputs();
+  });
+  document.getElementById('csRthJa').addEventListener('input', () => {
+    pkgSel.value = 'CUSTOM';
+    refreshAllOutputs();
+  });
   document.getElementById('csPreviewExt').addEventListener('change', () => refreshAllOutputs());
 
   document.getElementById('btnCsVerify').addEventListener('click', runWebspiceVerification);
@@ -1036,6 +1072,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
         ibv: Math.max(1e-9, parseSpiceValue(document.getElementById('csParIBV').value) || 1e-3),
         eg: parseFloat(document.getElementById('csParEG').value) || 1.11,
         dir: document.getElementById('csTvsDir').value,
+        rthJa: getRthVal(),
         externalLib: false
       });
     } else if (st.tab === 'cap') {

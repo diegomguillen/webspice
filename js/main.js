@@ -2,9 +2,9 @@
 // PUNTO DE ENTRADA PRINCIPAL — INTERFAZ, EVENTOS Y ORQUESTACIÓN
 // ============================================================================
 
-import { formatSI, showToast, triggerDownload, pointKey, isPointOnSegment } from './utils.js';
+import { formatSI, parseSpiceValue, showToast, triggerDownload, pointKey, isPointOnSegment } from './utils.js';
 import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
-import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, getComponentWorldPins } from './components.js';
+import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis } from './solver.js';
 import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from './topology.js';
@@ -12,6 +12,7 @@ import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicTo
 import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
+import { formatSpiceCompact } from './component-studio-math.js';
 
 function autoCreateInitialProbes(nodeNames) {
   const maxProbes = Math.min(4, nodeNames.length);
@@ -603,7 +604,83 @@ function renderPropertyInspector() {
   } else if (comp.type === 'C') {
     addModelSelector(['C']);
     addField('Capacitancia (F)', 'value');
-    addField('ESR (Ω)', 'esr');
+    const esrWrap = document.createElement('div');
+    esrWrap.innerHTML = `
+      <div class="flex items-center justify-between mb-1">
+        <label class="text-[11px] text-slate-400">ESR (Ω)</label>
+        <button type="button" id="btnToggleTanCalc" class="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 font-medium transition">Calc. tan(δ)</button>
+      </div>
+    `;
+    const esrInp = document.createElement('input');
+    esrInp.type = 'text';
+    esrInp.value = comp.props.esr ?? '0';
+    esrInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
+    esrInp.addEventListener('change', () => {
+      saveHistory();
+      comp.props.esr = esrInp.value.trim();
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    });
+    esrWrap.appendChild(esrInp);
+
+    const calcBox = document.createElement('div');
+    calcBox.className = 'hidden mt-2 p-2 rounded-lg bg-[#070a10] border border-cyan-500/30 space-y-1.5';
+    calcBox.innerHTML = `
+      <div class="grid grid-cols-2 gap-1.5">
+        <div>
+          <label class="block text-[10px] text-slate-400 mb-0.5">tan(δ)</label>
+          <input type="text" id="tanDeltaInp" value="${comp.props.tanDelta || '0.12'}" class="w-full bg-lab-panel border border-lab-border rounded px-2 py-1 text-[11px] font-mono text-white focus:border-cyan-400 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-[10px] text-slate-400 mb-0.5">Frec. (Hz)</label>
+          <input type="text" id="tanFreqInp" value="${comp.props.fTan || '120'}" class="w-full bg-lab-panel border border-lab-border rounded px-2 py-1 text-[11px] font-mono text-white focus:border-cyan-400 focus:outline-none">
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <span id="tanPreviewSpan" class="text-[10px] font-mono text-emerald-300"></span>
+        <button type="button" id="btnApplyTanEsr" class="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px]">Aplicar ESR</button>
+      </div>
+    `;
+    esrWrap.appendChild(calcBox);
+    fieldsBox.appendChild(esrWrap);
+
+    const computeInlineEsr = () => {
+      const cVal = parseSpiceValue(comp.props.value || '100n');
+      const td = parseFloat(String(calcBox.querySelector('#tanDeltaInp').value).replace(',', '.'));
+      const freq = parseSpiceValue(calcBox.querySelector('#tanFreqInp').value || '120');
+      if (!Number.isFinite(cVal) || cVal <= 0 || !Number.isFinite(td) || td < 0 || !Number.isFinite(freq) || freq <= 0) {
+        return null;
+      }
+      return td / (2 * Math.PI * freq * cVal);
+    };
+    const updatePreviewSpan = () => {
+      const esrVal = computeInlineEsr();
+      calcBox.querySelector('#tanPreviewSpan').textContent = esrVal !== null ? `ESR = ${formatSpiceCompact(esrVal)} Ω` : 'Valores inválidos';
+    };
+    esrWrap.querySelector('#btnToggleTanCalc').addEventListener('click', () => {
+      calcBox.classList.toggle('hidden');
+      if (!calcBox.classList.contains('hidden')) updatePreviewSpan();
+    });
+    calcBox.querySelector('#tanDeltaInp').addEventListener('input', updatePreviewSpan);
+    calcBox.querySelector('#tanFreqInp').addEventListener('input', updatePreviewSpan);
+    calcBox.querySelector('#btnApplyTanEsr').addEventListener('click', () => {
+      const esrVal = computeInlineEsr();
+      if (esrVal === null) {
+        showToast('Revisa C, tan(δ) y frecuencia', true);
+        return;
+      }
+      saveHistory();
+      comp.props.tanDelta = calcBox.querySelector('#tanDeltaInp').value.trim();
+      comp.props.fTan = calcBox.querySelector('#tanFreqInp').value.trim();
+      comp.props.esr = formatSpiceCompact(esrVal);
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      showToast(`ESR calculada: ${comp.props.esr} Ω`);
+    });
   } else if (comp.type === 'L') {
     addModelSelector(['L']);
     addField('Inductancia L (H)', 'value');
@@ -705,6 +782,51 @@ function renderPropertyInspector() {
   } else if (comp.type === 'SUBCKT') {
     const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
     if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);
+  }
+
+  const nonThermal = ['GND', 'PORT', 'V', 'VAC', 'VPULSE', 'V1P', 'I'];
+  if (!nonThermal.includes(comp.type)) {
+    const thermHeader = document.createElement('div');
+    thermHeader.className = 'pt-2 mt-2 border-t border-lab-border/80 text-[10px] uppercase tracking-wider font-semibold text-amber-400';
+    thermHeader.textContent = 'Modelo Térmico (Sonda T°)';
+    fieldsBox.appendChild(thermHeader);
+
+    const pkgOpts = Object.entries(PACKAGE_THERMAL_PRESETS).map(([val, cfg]) => ({ val, label: cfg.label }));
+    const pkgWrap = document.createElement('div');
+    pkgWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Encapsulado</label>`;
+    const pkgSel = document.createElement('select');
+    pkgSel.className = 'w-full bg-[#070a10] border border-lab-border rounded px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none';
+    const curPkg = comp.props.pkg || (comp.props.rthJa ? 'CUSTOM' : 'AUTO');
+    pkgOpts.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.val;
+      opt.textContent = o.label;
+      if (curPkg === o.val) opt.selected = true;
+      pkgSel.appendChild(opt);
+    });
+    pkgSel.addEventListener('change', () => {
+      saveHistory();
+      comp.props.pkg = pkgSel.value;
+      const preset = PACKAGE_THERMAL_PRESETS[pkgSel.value];
+      if (preset && preset.rthJa !== null) {
+        comp.props.rthJa = String(preset.rthJa);
+      } else if (pkgSel.value === 'AUTO') {
+        delete comp.props.rthJa;
+      }
+      renderPropertyInspector();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    });
+    pkgWrap.appendChild(pkgSel);
+    fieldsBox.appendChild(pkgWrap);
+
+    if (comp.props.rthJa === undefined) {
+      comp.props.rthJa = String(DEFAULT_RTH_JA[comp.type] ?? 55);
+    }
+    if (comp.props.tauTh === undefined) {
+      comp.props.tauTh = '0';
+    }
+    addField('Resistencia Térmica RthJA (°C/W)', 'rthJa');
+    addField('Inercia Térmica τ_th (s, 0=estac.)', 'tauTh');
   }
 }
 

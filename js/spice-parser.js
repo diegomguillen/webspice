@@ -171,6 +171,13 @@ export function applyModelToComponent(comp, modelName) {
     if (p.GAIN) comp.props.gain = p.GAIN;
     if (p.VSAT) comp.props.vSat = p.VSAT;
   }
+  if (p.RTHJA !== undefined) {
+    comp.props.rthJa = p.RTHJA;
+    comp.props.pkg = 'CUSTOM';
+  }
+  if (p.TAUTH !== undefined) {
+    comp.props.tauTh = p.TAUTH;
+  }
 }
 
 export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts = {}, paramOverrides = {}) {
@@ -340,6 +347,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
   };
 
   const pushPrimitive = (kind, name, tokens, raw, resolveNode, modMap) => {
+    const prevCount = elements.length;
     if (kind === 'R') {
       const tc1M = raw.match(/\bTC1\s*=\s*([^\s]+)/i);
       const tc2M = raw.match(/\bTC2\s*=\s*([^\s]+)/i);
@@ -565,6 +573,21 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         type: 'OPAMP', name, nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
         branch: branchCount++, gain: parseSpiceValue(mp.GAIN || '100k'), vSat: parseSpiceValue(mp.VSAT || '13.5')
       });
+    }
+
+    if (elements.length > prevCount) {
+      const rthInline = raw.match(/\bRTHJA\s*=\s*([^\s]+)/i);
+      const tauInline = raw.match(/\bTAUTH\s*=\s*([^\s]+)/i);
+      const modMatch = tokens.length >= 4 ? modMap[tokens[tokens.length - 1]] || modMap[tokens[3]] : null;
+      const mp = modMatch?.params || {};
+      const rthRaw = rthInline ? rthInline[1] : mp.RTHJA;
+      const tauRaw = tauInline ? tauInline[1] : mp.TAUTH;
+      const rthVal = rthRaw !== undefined ? parseSpiceValue(rthRaw) : NaN;
+      const tauVal = tauRaw !== undefined ? parseSpiceValue(tauRaw) : NaN;
+      for (let ei = prevCount; ei < elements.length; ei++) {
+        if (Number.isFinite(rthVal) && rthVal >= 0) elements[ei].rthJa = rthVal;
+        if (Number.isFinite(tauVal) && tauVal >= 0) elements[ei].tauTh = tauVal;
+      }
     }
   };
 

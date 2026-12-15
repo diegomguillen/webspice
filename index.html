@@ -645,6 +645,18 @@
             </div>
           </div>
 
+          <!-- Encapsulado y Resistencia Térmica -->
+          <div class="grid grid-cols-3 gap-2">
+            <div class="col-span-2">
+              <label class="block text-[10px] text-slate-400 mb-1">Encapsulado (RthJA)</label>
+              <select id="csPkgSelect" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1 text-xs text-white"></select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-1">RthJA (°C/W)</label>
+              <input id="csRthJa" type="text" value="65" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1 font-mono text-xs text-amber-300 focus:border-amber-400 focus:outline-none">
+            </div>
+          </div>
+
           <!-- PANEL DIODOS / LED / ZENER / SCHOTTKY / TVS -->
           <div id="csPanelDiode" class="space-y-2.5">
             <div class="grid grid-cols-2 gap-2">
@@ -802,6 +814,24 @@
     </div>
   </div>
 
-<script type="module" src="./js/main.js?v=20261215"></script>
+<script type="importmap">
+{
+  "imports": {
+    "./js/utils.js": "./js/utils.js?v=20261215d",
+    "./js/state.js": "./js/state.js?v=20261215d",
+    "./js/components.js": "./js/components.js?v=20261215d",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215d",
+    "./js/solver.js": "./js/solver.js?v=20261215d",
+    "./js/topology.js": "./js/topology.js?v=20261215d",
+    "./js/schematic.js": "./js/schematic.js?v=20261215d",
+    "./js/scope.js": "./js/scope.js?v=20261215d",
+    "./js/presets.js": "./js/presets.js?v=20261215d",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215d",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215d",
+    "./js/main.js": "./js/main.js?v=20261215d"
+  }
+}
+</script>
+<script type="module" src="./js/main.js?v=20261215d"></script>
 </body>
 </html>
