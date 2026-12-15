@@ -156,6 +156,157 @@ export function computeRubberBandWires({ compId, startPins = [], startWires = []
   return out;
 }
 
+export function computeDragWireUpdate({ wireId, startWires = [], components = [], dx = 0, dy = 0 }) {
+  const w0 = startWires.find(w => w.id === wireId);
+  if (!w0 || (dx === 0 && dy === 0)) {
+    return { wires: startWires.map(w => ({ ...w })), effDx: 0, effDy: 0 };
+  }
+
+  const allPins = [];
+  const allPinKeys = new Set();
+  for (const c of components) {
+    for (const p of getComponentWorldPins(c)) {
+      allPins.push(p);
+      allPinKeys.add(pointKey(p.x, p.y));
+    }
+  }
+
+  const isStrictlyOnSegment = (px, py, w) => {
+    if ((px === w.x1 && py === w.y1) || (px === w.x2 && py === w.y2)) return false;
+    return isPointOnSegment(px, py, w.x1, w.y1, w.x2, w.y2, 0.5);
+  };
+
+  let isConnected = allPins.some(p => isPointOnSegment(p.x, p.y, w0.x1, w0.y1, w0.x2, w0.y2, 0.5));
+  if (!isConnected) {
+    for (const wo of startWires) {
+      if (wo.id === wireId) continue;
+      if (
+        isPointOnSegment(wo.x1, wo.y1, w0.x1, w0.y1, w0.x2, w0.y2, 0.5) ||
+        isPointOnSegment(wo.x2, wo.y2, w0.x1, w0.y1, w0.x2, w0.y2, 0.5) ||
+        isPointOnSegment(w0.x1, w0.y1, wo.x1, wo.y1, wo.x2, wo.y2, 0.5) ||
+        isPointOnSegment(w0.x2, w0.y2, wo.x1, wo.y1, wo.x2, wo.y2, 0.5)
+      ) {
+        isConnected = true;
+        break;
+      }
+    }
+  }
+
+  const isHoriz = w0.y1 === w0.y2;
+  const isVert = w0.x1 === w0.x2;
+  const effDx = !isConnected ? dx : (isHoriz ? 0 : dx);
+  const effDy = !isConnected ? dy : (isVert && !isHoriz ? 0 : dy);
+
+  if (effDx === 0 && effDy === 0) {
+    return { wires: startWires.map(w => ({ ...w })), effDx: 0, effDy: 0 };
+  }
+
+  const wires = startWires.map(w => ({ ...w }));
+  const targetIdx = wires.findIndex(w => w.id === wireId);
+  wires[targetIdx].x1 += effDx;
+  wires[targetIdx].y1 += effDy;
+  wires[targetIdx].x2 += effDx;
+  wires[targetIdx].y2 += effDy;
+
+  if (!isConnected) {
+    return { wires, effDx, effDy };
+  }
+
+  const anchorsMap = new Map();
+  const addAnchor = (x, y) => {
+    const k = pointKey(x, y);
+    if (!anchorsMap.has(k)) anchorsMap.set(k, { x, y });
+  };
+  addAnchor(w0.x1, w0.y1);
+  addAnchor(w0.x2, w0.y2);
+  for (const p of allPins) {
+    if (isPointOnSegment(p.x, p.y, w0.x1, w0.y1, w0.x2, w0.y2, 0.5)) addAnchor(p.x, p.y);
+  }
+  for (const wo of startWires) {
+    if (wo.id === wireId) continue;
+    if (isPointOnSegment(wo.x1, wo.y1, w0.x1, w0.y1, w0.x2, w0.y2, 0.5)) addAnchor(wo.x1, wo.y1);
+    if (isPointOnSegment(wo.x2, wo.y2, w0.x1, w0.y1, w0.x2, w0.y2, 0.5)) addAnchor(wo.x2, wo.y2);
+  }
+
+  const hasInteriorAnchorOnWire = (wo) => {
+    for (const p of allPins) {
+      if (isStrictlyOnSegment(p.x, p.y, wo)) return true;
+    }
+    for (const wOther of startWires) {
+      if (wOther.id === wo.id || wOther.id === wireId) continue;
+      if (isStrictlyOnSegment(wOther.x1, wOther.y1, wo) || isStrictlyOnSegment(wOther.x2, wOther.y2, wo)) return true;
+    }
+    return false;
+  };
+
+  const removed = new Set();
+  const extraWires = [];
+  let seq = 0;
+
+  for (const { x: ax, y: ay } of anchorsMap.values()) {
+    const attached = [];
+    for (let wi = 0; wi < startWires.length; wi++) {
+      const wo = startWires[wi];
+      if (wo.id === wireId) continue;
+      if (wo.x1 === ax && wo.y1 === ay) attached.push({ wi, end: 1, wo });
+      else if (wo.x2 === ax && wo.y2 === ay) attached.push({ wi, end: 2, wo });
+    }
+    const hasPin = allPinKeys.has(pointKey(ax, ay));
+    const liesOnCross = startWires.some(wo => wo.id !== wireId && isStrictlyOnSegment(ax, ay, wo));
+
+    let stretched = false;
+    if (attached.length === 1 && !hasPin && !liesOnCross && !hasInteriorAnchorOnWire(attached[0].wo)) {
+      const { wi, end, wo } = attached[0];
+      if (isHoriz && effDx === 0 && wo.x1 === wo.x2) {
+        const ny = ay + effDy;
+        const otherY = end === 1 ? wo.y2 : wo.y1;
+        if (ny === otherY) removed.add(wi);
+        else if (end === 1) wires[wi].y1 = ny;
+        else wires[wi].y2 = ny;
+        stretched = true;
+      } else if (isVert && effDy === 0 && wo.y1 === wo.y2) {
+        const nx = ax + effDx;
+        const otherX = end === 1 ? wo.x2 : wo.x1;
+        if (nx === otherX) removed.add(wi);
+        else if (end === 1) wires[wi].x1 = nx;
+        else wires[wi].x2 = nx;
+        stretched = true;
+      }
+    }
+
+    if (!stretched && (attached.length > 0 || hasPin || liesOnCross)) {
+      if (effDx === 0 || effDy === 0) {
+        extraWires.push({ id: `w_dw_${wireId}_${seq++}`, x1: ax, y1: ay, x2: ax + effDx, y2: ay + effDy });
+      } else {
+        extraWires.push({ id: `w_dw_${wireId}_${seq++}`, x1: ax, y1: ay, x2: ax + effDx, y2: ay });
+        extraWires.push({ id: `w_dw_${wireId}_${seq++}`, x1: ax + effDx, y1: ay, x2: ax + effDx, y2: ay + effDy });
+      }
+    }
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (let wi = 0; wi < wires.length; wi++) {
+    if (removed.has(wi)) continue;
+    const w = wires[wi];
+    if (w.x1 === w.x2 && w.y1 === w.y2) continue;
+    const kA = `${w.x1},${w.y1}|${w.x2},${w.y2}`;
+    const kB = `${w.x2},${w.y2}|${w.x1},${w.y1}`;
+    if (seen.has(kA) || seen.has(kB)) continue;
+    seen.add(kA);
+    out.push(w);
+  }
+  for (const w of extraWires) {
+    if (w.x1 === w.x2 && w.y1 === w.y2) continue;
+    const kA = `${w.x1},${w.y1}|${w.x2},${w.y2}`;
+    const kB = `${w.x2},${w.y2}|${w.x1},${w.y1}`;
+    if (seen.has(kA) || seen.has(kB)) continue;
+    seen.add(kA);
+    out.push(w);
+  }
+  return { wires: out, effDx, effDy };
+}
+
 export function updateNodeListSummary() {
   if (typeof document === 'undefined') return;
   const box = document.getElementById('nodeListSummary');

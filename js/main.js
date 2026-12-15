@@ -7,7 +7,7 @@ import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
 import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
-import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic, computeRubberBandWires } from './topology.js';
+import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic, computeRubberBandWires, computeDragWireUpdate } from './topology.js';
 import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView, getSchematicNoteBounds, getProbeBadgeBounds } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
@@ -1559,7 +1559,21 @@ schemCanvas.addEventListener('mousedown', e => {
       break;
     }
   }
-  if (hitWire) { selectEntity('wire', hitWire.id); return; }
+  if (hitWire) {
+    APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes, notes: APP.notes, scopeNotes: APP.scopeNotes });
+    APP.dragMoved = false;
+    APP.dragging = true;
+    APP.dragWireStart = {
+      id: hitWire.id,
+      x: wx,
+      y: wy,
+      wire: { ...hitWire },
+      wires: APP.wires.map(w => ({ ...w })),
+      probes: APP.probes.map(p => ({ ...p }))
+    };
+    selectEntity('wire', hitWire.id);
+    return;
+  }
 
   selectEntity(null, null);
 });
@@ -1735,6 +1749,33 @@ schemCanvas.addEventListener('mousemove', e => {
         renderSchematic();
       }
     }
+  } else if (APP.dragging && APP.selectedType === 'wire' && APP.selectedId && APP.dragWireStart) {
+    const dx = wx - APP.dragWireStart.x;
+    const dy = wy - APP.dragWireStart.y;
+    if (dx !== APP.dragWireStart.lastDx || dy !== APP.dragWireStart.lastDy) {
+      APP.dragWireStart.lastDx = dx;
+      APP.dragWireStart.lastDy = dy;
+      const { wires: nextWires, effDx, effDy } = computeDragWireUpdate({
+        wireId: APP.dragWireStart.id,
+        startWires: APP.dragWireStart.wires,
+        components: APP.components,
+        dx,
+        dy
+      });
+      if (effDx !== 0 || effDy !== 0) APP.dragMoved = true;
+      APP.wires = nextWires;
+      const w0 = APP.dragWireStart.wire;
+      for (let pi = 0; pi < APP.probes.length; pi++) {
+        const sp = APP.dragWireStart.probes[pi];
+        if (!sp || APP.probes[pi].id !== sp.id) continue;
+        if ((!sp.kind || sp.kind === 'V') && isPointOnSegment(sp.x, sp.y, w0.x1, w0.y1, w0.x2, w0.y2, 0.5)) {
+          APP.probes[pi].x = sp.x + effDx;
+          APP.probes[pi].y = sp.y + effDy;
+        }
+      }
+      updateTopologyAndNetlist();
+      renderSchematic();
+    }
   } else if (APP.tool === 'wire' && APP.wireStart) {
     APP.wirePreviewEnd = { x: wx, y: wy };
     renderSchematic();
@@ -1763,6 +1804,7 @@ window.addEventListener('mouseup', () => {
     }
     APP.dragSnapshot = null;
     APP.dragCompStart = null;
+    APP.dragWireStart = null;
     APP.dragProbeMode = null;
     APP.dragMoved = false;
     renderPropertyInspector();

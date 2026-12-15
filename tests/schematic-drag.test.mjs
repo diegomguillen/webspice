@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { APP } from '../js/state.js';
 import { getComponentWorldPins, COMPONENT_DEFS } from '../js/components.js';
-import { computeRubberBandWires, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from '../js/topology.js';
+import { computeRubberBandWires, computeDragWireUpdate, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from '../js/topology.js';
 import { getProbeBadgeBounds, SCHEMATIC_SHORTCUTS, createShortcutMatcher } from '../js/utils.js';
 import { runCircuitAnalysis } from '../js/solver.js';
 
@@ -134,4 +134,46 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
   assert.equal(COMPONENT_DEFS.PNP.shortcut, 'PNP');
   assert.equal(COMPONENT_DEFS.NMOS.shortcut, 'MN');
   assert.equal(COMPONENT_DEFS.PMOS.shortcut, 'MP');
+});
+
+test('Arrastre de wires: cable conectado mantiene pines/uniones T, estira perpendiculares y cable suelto se traslada', () => {
+  // 1. Cable conectado horizontal con pin de V1 en un extremo, unión T interior de R1 y esquina vertical w2 al otro extremo
+  const v1 = { id: 'c1', type: 'V', name: 'V1', x: -120, y: 0, rotation: 0, props: { wave: 'DC', dc: '10', acMag: '0' } };
+  const r1 = { id: 'c2', type: 'R', name: 'R1', x: 0, y: 0, rotation: 90, props: { value: '1k' } };
+  const g1 = { id: 'c3', type: 'GND', name: 'GND1', x: -120, y: 60, rotation: 0, props: {} };
+  const g2 = { id: 'c4', type: 'GND', name: 'GND2', x: 0, y: 60, rotation: 0, props: {} };
+  const c1 = { id: 'c5', type: 'C', name: 'C1', x: 120, y: 40, rotation: 90, props: { value: '100n' } };
+  const g3 = { id: 'c6', type: 'GND', name: 'GND3', x: 120, y: 100, rotation: 0, props: {} };
+  const startWires = [
+    { id: 'w1', x1: -120, y1: -40, x2: 120, y2: -40 },
+    { id: 'w2', x1: 120, y1: -40, x2: 120, y2: 0 }
+  ];
+
+  // Arrastrar w1 hacia arriba dy = -40 (y = -80): w2 se estira a -80..0, y se añaden puentes en V1 (-120) y R1 (0)
+  const { wires: movedWires, effDx, effDy } = computeDragWireUpdate({
+    wireId: 'w1', startWires, components: [v1, r1, g1, g2, c1, g3], dx: 20, dy: -40
+  });
+  assert.equal(effDx, 0);
+  assert.equal(effDy, -40);
+  assert.ok(movedWires.some(w => w.id === 'w1' && w.y1 === -80 && w.y2 === -80));
+  assert.ok(movedWires.some(w => w.id === 'w2' && w.x1 === 120 && w.y1 === -80 && w.y2 === 0));
+
+  APP.spiceModels = {};
+  APP.spiceSubckts = {};
+  APP.probes = [];
+  APP.components = [v1, r1, g1, g2, c1, g3];
+  APP.wires = movedWires;
+  updateTopologyAndNetlist();
+  const ckt = buildCircuitElementsFromSchematic();
+  const res = runCircuitAnalysis(ckt, { simType: 'OP', ambientTempC: 27 });
+  assert.ok(Math.abs(Math.abs(res.simResult.traces['I(R1)'][0]) - 0.01) < 1e-6);
+
+  // 2. Cable suelto sin conexiones se traslada libremente en X e Y
+  const floatRes = computeDragWireUpdate({
+    wireId: 'wf', startWires: [{ id: 'wf', x1: 20, y1: 20, x2: 80, y2: 20 }], components: [], dx: 40, dy: -20
+  });
+  assert.equal(floatRes.wires[0].x1, 60);
+  assert.equal(floatRes.wires[0].y1, 0);
+  assert.equal(floatRes.wires[0].x2, 120);
+  assert.equal(floatRes.wires[0].y2, 0);
 });
