@@ -105,6 +105,22 @@ export function updateTopologyAndNetlist() {
     }
   }
 
+  const spiceCardName = (prefix, rawName) => {
+    const clean = String(rawName || prefix).trim().replace(/\s+/g, '_');
+    return clean.toUpperCase().startsWith(prefix) ? clean : `${prefix}_${clean}`;
+  };
+  const spiceSubcktName = (rawName) => {
+    const clean = String(rawName || 'U').trim().replace(/\s+/g, '_');
+    return `X${clean}`;
+  };
+  const mappedDcSourceName = (rawName) => {
+    const target = APP.components.find(c => c.name === rawName);
+    if (!target) return rawName;
+    if (['V', 'VAC', 'VPULSE', 'V1P'].includes(target.type)) return spiceCardName('V', rawName);
+    if (target.type === 'I') return spiceCardName('I', rawName);
+    return rawName;
+  };
+
   const lines = ['* WebSPICE Lab — Netlist Generado Automáticamente'];
   for (const c of APP.components) {
     if (c.type === 'GND' || c.type === 'PORT') continue;
@@ -113,47 +129,49 @@ export function updateTopologyAndNetlist() {
     const p = c.props || {};
 
     if (c.type === 'R') {
-      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '1k'}`);
+      lines.push(`${spiceCardName('R', c.name)} ${n[0]} ${n[1]} ${p.value || '1k'}`);
     } else if (c.type === 'C') {
       const esrNote = p.esr && parseSpiceValue(p.esr) > 0 ? ` ; ESR=${p.esr}` : '';
-      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
+      lines.push(`${spiceCardName('C', c.name)} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
     } else if (c.type === 'L') {
-      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
+      lines.push(`${spiceCardName('L', c.name)} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
     } else if (c.type === 'XFMR') {
       lines.push(`LP_${c.name} ${n[0]} ${n[1]} ${p.lp || '10m'} ; RP=${p.rp || '0.5'}`);
       lines.push(`LS_${c.name} ${n[2]} ${n[3]} ${p.ls || '10m'} ; RS=${p.rs || '0.5'}`);
       lines.push(`K_${c.name} LP_${c.name} LS_${c.name} ${p.k || '0.995'}`);
     } else if (c.type === 'V' || c.type === 'VAC' || c.type === 'VPULSE' || c.type === 'V1P') {
       const nNeg = c.type === 'V1P' ? '0' : n[1];
+      const vName = spiceCardName('V', c.name);
       if (p.wave === 'SIN') {
-        lines.push(`${c.name} ${n[0]} ${nNeg} SIN(${p.sinOffset || 0} ${p.sinAmp || 5} ${p.sinFreq || '1k'}) AC ${p.acMag || 1}`);
+        lines.push(`${vName} ${n[0]} ${nNeg} SIN(${p.sinOffset ?? 0} ${p.sinAmp ?? 5} ${p.sinFreq || '1k'}) AC ${p.acMag ?? 1}`);
       } else if (p.wave === 'PULSE') {
         const freq = parseSpiceValue(p.pulseFreq || '1k') || 1000;
         const per = 1 / freq;
         const duty = Math.max(1, Math.min(99, parseFloat(p.pulseDuty) || 50)) / 100;
         const pw = per * duty;
         const tr = per * 0.01;
-        lines.push(`${c.name} ${n[0]} ${nNeg} PULSE(${p.pulseV1 || 0} ${p.pulseV2 || 5} 0 ${tr.toExponential(2)} ${tr.toExponential(2)} ${pw.toExponential(2)} ${per.toExponential(2)})`);
+        lines.push(`${vName} ${n[0]} ${nNeg} PULSE(${p.pulseV1 ?? 0} ${p.pulseV2 ?? 5} 0 ${tr.toExponential(2)} ${tr.toExponential(2)} ${pw.toExponential(2)} ${per.toExponential(2)})`);
       } else {
-        lines.push(`${c.name} ${n[0]} ${nNeg} DC ${p.dc || 5} AC ${p.acMag || 0}`);
+        const dcVal = (p.dc !== undefined && p.dc !== '') ? p.dc : 5;
+        lines.push(`${vName} ${n[0]} ${nNeg} DC ${dcVal} AC ${p.acMag ?? 0}`);
       }
     } else if (c.type === 'ELOAD') {
       lines.push(`* ELOAD ${c.name} ${n[0]} ${n[1]} MODE=${p.mode || 'CC'} ISET=${p.iSet || '100m'} RSET=${p.rSet || '100'} PSET=${p.pSet || '1'}`);
     } else if (c.type === 'I') {
-      lines.push(`${c.name} ${n[0]} ${n[1]} DC ${p.dc || 0} AC ${p.acMag || 0}`);
+      lines.push(`${spiceCardName('I', c.name)} ${n[0]} ${n[1]} DC ${p.dc ?? 0} AC ${p.acMag ?? 0}`);
     } else if (['D', 'DZ', 'DS', 'TVS'].includes(c.type)) {
-      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[0]} ${n[1]} ${p.model}` : `${c.name} ${n[0]} ${n[1]} ${p.model || '1N4007'}`);
+      lines.push(APP.spiceSubckts[p.model] ? `${spiceSubcktName(c.name)} ${n[0]} ${n[1]} ${p.model}` : `${spiceCardName('D', c.name)} ${n[0]} ${n[1]} ${p.model || '1N4007'}`);
     } else if (c.type === 'NPN' || c.type === 'PNP') {
-      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model || c.type}`);
+      lines.push(APP.spiceSubckts[p.model] ? `${spiceSubcktName(c.name)} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${spiceCardName('Q', c.name)} ${n[1]} ${n[0]} ${n[2]} ${p.model || c.type}`);
     } else if (c.type === 'NMOS' || c.type === 'PMOS') {
-      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${c.name} ${n[1]} ${n[0]} ${n[2]} ${n[2]} ${p.model || c.type} W=${p.w || 1} L=${p.l || 1}`);
+      lines.push(APP.spiceSubckts[p.model] ? `${spiceSubcktName(c.name)} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${spiceCardName('M', c.name)} ${n[1]} ${n[0]} ${n[2]} ${n[2]} ${p.model || c.type} W=${p.w || 1} L=${p.l || 1}`);
     } else if (c.type === 'OPAMP') {
-      lines.push(`${c.name} ${n[0]} ${n[1]} ${n[2]} ${p.model || 'TL072'}`);
+      lines.push(`${spiceCardName('U', c.name)} ${n[0]} ${n[1]} ${n[2]} ${p.model || 'TL072'}`);
     } else if (c.type === 'SW') {
       const rVal = p.state === 'CLOSED' ? (p.rOn || '0.01') : (p.rOff || '100Meg');
       lines.push(`R_${c.name} ${n[0]} ${n[1]} ${rVal} ; Switch ${p.state}`);
     } else if (c.type === 'SUBCKT' && p.model) {
-      lines.push(`X${c.name} ${n.join(' ')} ${p.model}`);
+      lines.push(`${spiceSubcktName(c.name)} ${n.join(' ')} ${p.model}`);
     }
   }
 
@@ -200,7 +218,7 @@ export function updateTopologyAndNetlist() {
     } else if (simType === 'AC') {
       lines.push(`.AC DEC ${document.getElementById('acPoints').value} ${document.getElementById('acStart').value} ${document.getElementById('acStop').value}`);
     } else if (simType === 'DC') {
-      lines.push(`.DC ${document.getElementById('dcSource').value} ${document.getElementById('dcStart').value} ${document.getElementById('dcStop').value} ${document.getElementById('dcStep').value}`);
+      lines.push(`.DC ${mappedDcSourceName(document.getElementById('dcSource').value)} ${document.getElementById('dcStart').value} ${document.getElementById('dcStop').value} ${document.getElementById('dcStep').value}`);
     } else {
       lines.push('.OP');
     }
@@ -230,6 +248,7 @@ export function buildCircuitElementsFromSchematic() {
   let branchCount = 0;
 
   const expandSubcktElement = (compName, extNodes, sub) => {
+    const startIdx = elements.length;
     const pinMap = {};
     sub.pins.forEach((pName, i) => { pinMap[pName] = extNodes[i] !== undefined ? extNodes[i] : -1; });
     const resolveSubNode = (nStr) => {
@@ -270,6 +289,7 @@ export function buildCircuitElementsFromSchematic() {
         elements.push({ type: mosType, name: sName, nD: resolveSubNode(toks[1]), nG: resolveSubNode(toks[2]), nS: resolveSubNode(toks[3]), vto: parseSpiceValue(mp.VTO || (mosType === 'NMOS' ? '2.0' : '-2.0')), kp, lambda: Math.max(0, parseSpiceValue(mp.LAMBDA || '0.01')), beta: kp });
       }
     }
+    for (let ei = startIdx; ei < elements.length; ei++) elements[ei].subcktOwner = compName;
   };
 
   for (const c of APP.components) {

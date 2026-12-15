@@ -173,17 +173,19 @@ export function evalElectronicLoad(el, v) {
 }
 
 function solveJunctionWithRs(vTotal, iSat, vTherm, rs) {
-  let vj = Math.min(vTotal, vTherm * Math.log(1 + Math.max(0, vTotal / rs) / Math.max(1e-18, iSat)));
-  for (let k = 0; k < 8; k++) {
-    const expV = Math.exp(Math.min(45, vj / vTherm));
+  const safeIs = Math.max(1e-60, iSat);
+  const maxArg = Math.min(700, Math.log(1e9 / safeIs));
+  let vj = Math.min(vTotal, vTherm * Math.log(1 + Math.max(0, vTotal / rs) / safeIs));
+  for (let k = 0; k < 16; k++) {
+    const expV = Math.exp(Math.min(maxArg, vj / vTherm));
     const iJ = iSat * (expV - 1);
     const gJ = (iSat / vTherm) * expV;
     const f = vj + rs * iJ - vTotal;
     const step = f / (1 + rs * gJ);
-    vj -= Math.max(-4 * vTherm, Math.min(4 * vTherm, step));
-    if (Math.abs(step) < 1e-9) break;
+    vj -= Math.max(-10 * vTherm, Math.min(10 * vTherm, step));
+    if (Math.abs(step) < 1e-11) break;
   }
-  const expV = Math.exp(Math.min(45, vj / vTherm));
+  const expV = Math.exp(Math.min(maxArg, vj / vTherm));
   const id = iSat * (expV - 1);
   const gJ = (iSat / vTherm) * expV;
   const gd = gJ / (1 + rs * gJ) + 1e-12;
@@ -271,9 +273,7 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
   const Vt = getThermalVoltage(tAmb);
   const byComp = {};
   const addMetric = (compName, compType, current, power, elObj = null) => {
-    const base = compName.includes('_') && !APP.components.some(c => c.name === compName)
-      ? compName.split('_')[0]
-      : compName;
+    const base = elObj?.subcktOwner || compName;
     if (!byComp[base]) byComp[base] = { i: 0, p: 0, type: compType, rthJa: null, tauTh: null };
     byComp[base].p += Math.abs(power);
     if (byComp[base].i === 0 || Math.abs(current) > Math.abs(byComp[base].i)) {

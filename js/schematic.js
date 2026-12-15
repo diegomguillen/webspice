@@ -538,7 +538,25 @@ export function renderSchematic() {
     schemCtx.restore();
   }
 
-  if (APP.hoveredNet) {
+  if (APP.hoveredProbe) {
+    const hp = APP.hoveredProbe;
+    schemCtx.save();
+    schemCtx.translate(hp.x, hp.y);
+    const invZ = 1 / Math.max(0.5, APP.camera.zoom);
+    schemCtx.scale(invZ, invZ);
+    schemCtx.font = 'bold 11px "JetBrains Mono", monospace';
+    const tw = schemCtx.measureText(hp.text).width + 14;
+    schemCtx.fillStyle = 'rgba(11, 14, 20, 0.95)';
+    schemCtx.strokeStyle = hp.color || '#f59e0b';
+    schemCtx.lineWidth = 1.4;
+    schemCtx.beginPath();
+    schemCtx.roundRect(12, -26, tw, 20, 5);
+    schemCtx.fill();
+    schemCtx.stroke();
+    schemCtx.fillStyle = hp.color || '#fcd34d';
+    schemCtx.fillText(hp.text, 19, -12);
+    schemCtx.restore();
+  } else if (APP.hoveredNet) {
     const hn = APP.hoveredNet;
     const netText = hn.nodeName === '0' ? 'Net: 0 (GND)' : `Net: ${hn.nodeName}`;
     const vVal = APP.lastOpVoltages[hn.nodeName];

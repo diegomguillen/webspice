@@ -30,10 +30,12 @@ export const APP = {
   camera: { x: 0, y: 0, zoom: 1 },
   mouseWorld: { x: 0, y: 0 },
   hoveredNet: null,
+  hoveredProbe: null,
   history: [],
   simResult: null,
   nodeMap: {}, // "x,y" -> "N001" o "0"
   lastOpVoltages: {},
+  lastOpMetrics: {},
   spiceModels: {},
   spiceSubckts: {},
   ambientTemp: 27,

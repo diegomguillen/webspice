@@ -200,3 +200,42 @@ D1 0 vd 1N4733A
   const vAtMinus6 = simResult.traces.vd[0];
   assert.ok(vAtMinus6 < -0.5 && vAtMinus6 > -1.2, `Esperado conducción directa ~-0.7V, obtenido ${vAtMinus6}`);
 });
+
+test('LED con IS ultra-bajo (LTST-C191KRKT, IS=1.216e-37) + MUN5237/MUN5137 coincide con TINA', () => {
+  const net = `
+XQ1 fca_out fca 0 mun2237t1g
+XQ2 c2 fca vcc mun5137t1g
+XD1 led_a 0 LTST-C191KRKT
+R1 vcc fca 100k
+R2 vcc fca 5.1k
+R3 fca_out vcc 11.1k
+R4 c2 led_a 680
+V1 vcc 0 DC 5
+V_HALL fca 0 DC 0
+.SUBCKT mun2237t1g 1 2 3
+QOUT 1 4 3 qmodel
+R1 2 4 47000
+R2 4 3 22000
+.MODEL qmodel npn IS=1.36178e-13 BF=272.889 NF=1.22615 VAF=10 BR=2.19418 NR=1.2849
+.ENDS
+.SUBCKT mun5137t1g 1 2 3
+QOUT 1 4 3 qmodel
+R1 2 4 47000
+R2 4 3 22000
+.MODEL qmodel pnp IS=1.36178e-13 BF=272.889 NF=1.22615 VAF=10 BR=2.19418 NR=1.2849
+.ENDS
+.SUBCKT LTST-C191KRKT 1 2
+D1 1 2 D_LTST-C191KRKT
+.MODEL D_LTST-C191KRKT D ( IS=1.2161e-37 N=0.8690 RS=5.9800 BV=5 IBV=1.00e-5 CJO=1.50e-11 EG=1.9 )
+.ENDS LTST-C191KRKT
+.OP
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { opSol, simResult } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 27 });
+  assert.equal(opSol.converged, true);
+  assert.ok(Math.abs(simResult.traces.fca_out[0] - 5.0) < 1e-3);
+  assert.ok(Math.abs(simResult.traces.led_a[0] - 1.816) < 0.05, `Vf LED esperado ~1.82V, obtenido ${simResult.traces.led_a[0]}`);
+  assert.ok(Math.abs(simResult.traces['I(XD1)'][0] - 4.54e-3) < 0.15e-3, `I_LED esperado ~4.5mA, obtenido ${simResult.traces['I(XD1)'][0]}`);
+  assert.ok(Math.abs(Math.abs(simResult.traces['I(V_HALL)'][0]) - 1.12e-3) < 0.02e-3, `I_HALL esperado ~1.12mA, obtenido ${simResult.traces['I(V_HALL)'][0]}`);
+});

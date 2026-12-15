@@ -6,7 +6,7 @@ import { formatSI, parseSpiceValue, showToast, triggerDownload, pointKey, isPoin
 import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
 import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
-import { runCircuitAnalysis } from './solver.js';
+import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
 import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from './topology.js';
 import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
@@ -80,6 +80,13 @@ export function runSpiceSimulation(useCustomNetlist = false) {
         showToast('Falta conectar una referencia a Tierra (GND) en el circuito', true);
         return;
       }
+      const missingSubckts = APP.components
+        .filter(c => c.props?.isSubckt && c.props?.model && !APP.spiceSubckts[c.props.model])
+        .map(c => c.props.model);
+      if (missingSubckts.length > 0) {
+        const uniq = Array.from(new Set(missingSubckts)).join(', ');
+        showToast(`Aviso: falta .SUBCKT (${uniq}) en Librerías; carga el .LIB para precisión completa`, true);
+      }
       circuit = buildCircuitElementsFromSchematic();
     }
 
@@ -110,6 +117,7 @@ export function runSpiceSimulation(useCustomNetlist = false) {
     circuit.nodeNames.forEach((nName, idx) => {
       APP.lastOpVoltages[nName] = opSol.x[idx] || 0;
     });
+    APP.lastOpMetrics = computeElementMetrics(circuit, opSol.x, true, config.ambientTempC);
 
     const opLines = [`=== Punto de Operación DC (.OP) [Iteraciones: ${opSol.iters}] ===`];
     circuit.nodeNames.forEach((nName, idx) => {
@@ -863,6 +871,8 @@ function updateChannelChips() {
   });
 }
 
+const CUSTOM_LIB_STORAGE_KEY = 'webspice_custom_library';
+
 function loadAndApplyLibraryText(text, notify = true) {
   document.getElementById('spiceLibraryEditor').value = text;
   const parsed = parseSpiceLibraryText(text);
@@ -878,6 +888,7 @@ function loadAndApplyLibraryText(text, notify = true) {
   renderPropertyInspector();
   updateTopologyAndNetlist();
   if (notify) {
+    try { localStorage.setItem(CUSTOM_LIB_STORAGE_KEY, text); } catch {}
     const total = Object.keys(APP.spiceModels).length + Object.keys(APP.spiceSubckts).length;
     showToast(`Librería aplicada (${total} modelos/subcircuitos cargados)`);
     if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
@@ -1110,9 +1121,21 @@ schemCanvas.addEventListener('mousemove', e => {
   document.getElementById('hudCoords').textContent = `X: ${wx}, Y: ${wy}`;
 
   const prevNet = APP.hoveredNet?.nodeName || null;
+  const prevProbeText = APP.hoveredProbe?.text || null;
+  let foundProbe = null;
   let foundNet = null;
   if (!APP.dragging) {
     const tol = Math.max(8, 8 / APP.camera.zoom);
+    for (let i = APP.probes.length - 1; i >= 0; i--) {
+      const pr = APP.probes[i];
+      const hitDot = Math.hypot(world.x - pr.x, world.y - pr.y) <= tol + 4;
+      const badgeW = Math.max(46, ((pr.label || `V(${pr.nodeName})`).length * 6.5) + 12);
+      const hitBadge = world.x >= pr.x + 4 && world.x <= pr.x + 6 + badgeW && world.y >= pr.y - 24 && world.y <= pr.y - 4;
+      if (hitDot || hitBadge) {
+        foundProbe = pr;
+        break;
+      }
+    }
     for (const c of APP.components) {
       for (const p of getComponentWorldPins(c)) {
         if (Math.hypot(world.x - p.x, world.y - p.y) <= tol) {
@@ -1131,10 +1154,39 @@ schemCanvas.addEventListener('mousemove', e => {
       }
     }
   }
+  const formatProbeHoverText = (pr) => {
+    const unit = pr.unit || (pr.kind === 'I' ? 'A' : pr.kind === 'P' ? 'W' : pr.kind === 'T' ? '°C' : 'V');
+    const lbl = pr.label || pr.traceKey || `V(${pr.nodeName})`;
+    const fmtVal = (v) => unit === '°C' ? `${v.toFixed(2)} °C` : formatSI(v, unit, 3);
+    const trace = APP.simResult?.traces?.[pr.traceKey];
+    if (APP.simResult?.type !== 'AC' && Array.isArray(trace) && trace.length > 0) {
+      const lastVal = trace[trace.length - 1];
+      let minV = Infinity, maxV = -Infinity;
+      for (let i = 0; i < trace.length; i++) {
+        if (trace[i] < minV) minV = trace[i];
+        if (trace[i] > maxV) maxV = trace[i];
+      }
+      const isFlat = (maxV - minV) <= 1e-6 * Math.max(1, Math.abs(maxV));
+      return isFlat
+        ? `${lbl}: ${fmtVal(lastVal)}`
+        : `${lbl}: ${fmtVal(lastVal)} (${fmtVal(minV)}..${fmtVal(maxV)})`;
+    }
+    const opMetric = APP.lastOpMetrics?.[pr.traceKey];
+    if (opMetric !== undefined) return `${lbl}: ${fmtVal(opMetric)} (OP)`;
+    if ((!pr.kind || pr.kind === 'V') && APP.lastOpVoltages[pr.nodeName] !== undefined) {
+      return `${lbl}: ${fmtVal(APP.lastOpVoltages[pr.nodeName])}`;
+    }
+    return `${lbl}: —`;
+  };
+
+  APP.hoveredProbe = foundProbe ? { probe: foundProbe, text: formatProbeHoverText(foundProbe), x: world.x, y: world.y, color: foundProbe.color } : null;
   APP.hoveredNet = foundNet ? { nodeName: foundNet, x: world.x, y: world.y } : null;
   const hudNet = document.getElementById('hudNet');
   if (hudNet) {
-    if (foundNet) {
+    if (APP.hoveredProbe) {
+      hudNet.textContent = `| Sonda ${APP.hoveredProbe.text}`;
+      hudNet.classList.remove('hidden');
+    } else if (foundNet) {
       const vVal = APP.lastOpVoltages[foundNet];
       const vStr = vVal !== undefined ? ` (${formatSI(vVal, 'V', 3)})` : '';
       hudNet.textContent = `| Net: ${foundNet === '0' ? '0 (GND)' : foundNet}${vStr}`;
@@ -1160,14 +1212,15 @@ schemCanvas.addEventListener('mousemove', e => {
   } else if (APP.tool === 'wire' && APP.wireStart) {
     APP.wirePreviewEnd = { x: wx, y: wy };
     renderSchematic();
-  } else if (APP.tool === 'place' || foundNet || prevNet) {
+  } else if (APP.tool === 'place' || foundNet || prevNet || foundProbe || prevProbeText) {
     renderSchematic();
   }
 });
 
 schemCanvas.addEventListener('mouseleave', () => {
-  if (APP.hoveredNet) {
+  if (APP.hoveredNet || APP.hoveredProbe) {
     APP.hoveredNet = null;
+    APP.hoveredProbe = null;
     const hudNet = document.getElementById('hudNet');
     if (hudNet) hudNet.classList.add('hidden');
     renderSchematic();
@@ -1353,6 +1406,7 @@ document.getElementById('libSearchInput').addEventListener('input', e => {
 });
 
 document.getElementById('btnResetLibs').addEventListener('click', () => {
+  try { localStorage.removeItem(CUSTOM_LIB_STORAGE_KEY); } catch {}
   loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, true);
 });
 
@@ -1544,12 +1598,21 @@ document.getElementById('btnCloseModal').addEventListener('click', () => {
 });
 
 document.getElementById('btnDownloadJSON').addEventListener('click', () => {
-  const payload = JSON.stringify({
+  const customLib = extractUsedCustomLibraryText(
+    APP.components,
+    APP.spiceModels,
+    APP.spiceSubckts,
+    DEFAULT_SPICE_LIBRARY
+  );
+  const jsonObj = {
     app: 'WebSPICE Lab',
+    sim: captureSimSettings(),
     components: APP.components,
     wires: APP.wires,
     probes: APP.probes
-  }, null, 2);
+  };
+  if (customLib) jsonObj.lib = customLib;
+  const payload = JSON.stringify(jsonObj, null, 2);
   triggerDownload('circuito_webspice.json', payload, 'application/json');
   showToast('Archivo JSON descargado');
 });
@@ -1660,18 +1723,25 @@ document.getElementById('btnSaveAsSubckt').addEventListener('click', () => {
   showToast(`Bloque "${rawName}" añadido a la familia Others`);
 });
 
-document.getElementById('btnImportJSON').addEventListener('click', () => {
+function importCircuitFromJsonText(rawText, fileName = '') {
   try {
-    const raw = document.getElementById('importJsonArea').value.trim();
-    const data = JSON.parse(raw);
+    const data = JSON.parse(String(rawText || '').trim());
     if (!Array.isArray(data.components)) throw new Error('Formato inválido');
     saveHistory();
+    if (data.lib && String(data.lib).trim()) {
+      const curLib = document.getElementById('spiceLibraryEditor').value.trim();
+      const mergedLib = curLib ? `${curLib}\n${data.lib}` : String(data.lib);
+      loadAndApplyLibraryText(mergedLib, false);
+      try { localStorage.setItem(CUSTOM_LIB_STORAGE_KEY, mergedLib); } catch {}
+    }
     APP.components = data.components;
     APP.wires = data.wires || [];
     APP.probes = data.probes || [];
     APP.selectedId = null;
     APP.selectedType = null;
     APP.simResult = null;
+    if (data.sim) applySimSettings(data.sim);
+    document.getElementById('importJsonArea').value = '';
     ioModal.classList.add('hidden');
     ioModal.classList.remove('flex');
     renderPropertyInspector();
@@ -1679,10 +1749,32 @@ document.getElementById('btnImportJSON').addEventListener('click', () => {
     updateChannelChips();
     fitSchematicToView();
     runSpiceSimulation();
-    showToast('Circuito JSON importado correctamente');
+    showToast(fileName ? `Circuito cargado desde ${fileName}` : 'Circuito JSON importado correctamente');
   } catch (err) {
     showToast('Error al leer JSON: verifica el formato', true);
   }
+}
+
+document.getElementById('btnPickJsonFile')?.addEventListener('click', () => {
+  document.getElementById('fileCircuitJsonInput').click();
+});
+
+document.getElementById('fileCircuitJsonInput')?.addEventListener('change', e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => importCircuitFromJsonText(ev.target.result, file.name);
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+document.getElementById('btnImportJSON').addEventListener('click', () => {
+  const raw = document.getElementById('importJsonArea').value.trim();
+  if (!raw) {
+    document.getElementById('fileCircuitJsonInput').click();
+    return;
+  }
+  importCircuitFromJsonText(raw);
 });
 
 initComponentStudio({
@@ -1707,7 +1799,12 @@ initComponentStudio({
 
 function bootWebSpiceApp() {
   buildComponentPalette();
-  loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, false);
+  let initialLib = DEFAULT_SPICE_LIBRARY;
+  try {
+    const savedLib = localStorage.getItem(CUSTOM_LIB_STORAGE_KEY);
+    if (savedLib && savedLib.trim()) initialLib = savedLib;
+  } catch {}
+  loadAndApplyLibraryText(initialLib, false);
   resizeCanvases();
   loadFromCurrentUrlLocation().then(loaded => {
     if (!loaded) loadPreset('rc_lowpass');

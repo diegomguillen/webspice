@@ -604,11 +604,13 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         if (pinMap[nStr] !== undefined) return pinMap[nStr];
         return ensureNode(`${item.name}_${nStr}`);
       };
+      const prevLen = elements.length;
       const subMods = { ...allModels, ...sub.models };
       for (const sl of sub.lines) {
         const toks = sl.split(/\s+/);
         pushPrimitive(toks[0][0].toUpperCase(), `${item.name}_${toks[0]}`, toks, sl, resolveSubNode, subMods);
       }
+      for (let ei = prevLen; ei < elements.length; ei++) elements[ei].subcktOwner = item.name;
     } else {
       pushPrimitive(item.kind, item.name, item.tokens, item.raw, ensureNode, allModels);
     }

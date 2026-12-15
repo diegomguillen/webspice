@@ -820,8 +820,10 @@
       </div>
       <div class="space-y-1.5 pt-2 border-t border-lab-border">
         <label class="text-xs font-medium text-slate-300">Importar desde JSON de circuito:</label>
-        <textarea id="importJsonArea" rows="4" placeholder='Pega aquí el contenido JSON exportado...' class="w-full bg-[#070a10] border border-lab-border rounded-lg p-2 font-mono text-[11px] text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
+        <input type="file" id="fileCircuitJsonInput" accept=".json,application/json" class="hidden">
+        <textarea id="importJsonArea" rows="4" placeholder='Pega aquí el contenido JSON exportado o pulsa "Cargar JSON" para elegir un archivo de tu PC...' class="w-full bg-[#070a10] border border-lab-border rounded-lg p-2 font-mono text-[11px] text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
         <div class="flex justify-end gap-2">
+          <button id="btnPickJsonFile" type="button" class="px-3 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300 font-semibold text-xs">Seleccionar archivo...</button>
           <button id="btnImportJSON" class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs">Cargar JSON</button>
         </div>
       </div>
@@ -882,22 +884,22 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261215e",
-    "./js/state.js": "./js/state.js?v=20261215e",
-    "./js/components.js": "./js/components.js?v=20261215e",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215e",
-    "./js/solver.js": "./js/solver.js?v=20261215e",
-    "./js/topology.js": "./js/topology.js?v=20261215e",
-    "./js/schematic.js": "./js/schematic.js?v=20261215e",
-    "./js/scope.js": "./js/scope.js?v=20261215e",
-    "./js/presets.js": "./js/presets.js?v=20261215e",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215e",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261215e",
-    "./js/share-link.js": "./js/share-link.js?v=20261215e",
-    "./js/main.js": "./js/main.js?v=20261215e"
+    "./js/utils.js": "./js/utils.js?v=20261215i",
+    "./js/state.js": "./js/state.js?v=20261215i",
+    "./js/components.js": "./js/components.js?v=20261215i",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215i",
+    "./js/solver.js": "./js/solver.js?v=20261215i",
+    "./js/topology.js": "./js/topology.js?v=20261215i",
+    "./js/schematic.js": "./js/schematic.js?v=20261215i",
+    "./js/scope.js": "./js/scope.js?v=20261215i",
+    "./js/presets.js": "./js/presets.js?v=20261215i",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215i",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215i",
+    "./js/share-link.js": "./js/share-link.js?v=20261215i",
+    "./js/main.js": "./js/main.js?v=20261215i"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261215e"></script>
+<script type="module" src="./js/main.js?v=20261215i"></script>
 </body>
 </html>
