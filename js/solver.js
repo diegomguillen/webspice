@@ -268,6 +268,52 @@ export function evalBjtEbersMoll(el, vB, vC, vE, Vt) {
   return { pol, vbe: vbeRaw, vbc: vbcRaw, vce, gpi, gmu, gm, gmr, go, iBE, iBC, iT, ib, ic };
 }
 
+const softPlus = x => (x > 35 ? x : (x < -35 ? Math.exp(-35) : Math.log(1 + Math.exp(x))));
+
+function softClampRail(val, lo, hi, knee = 0.01) {
+  const up = hi - knee * softPlus((hi - val) / knee);
+  return lo + knee * softPlus((up - lo) / knee);
+}
+
+export function evalOpamp5Static(el, vP, vM, vSupP, vSupM) {
+  return evalOpamp5Stage(el, vP, vM, vSupP, vSupM, 0, true);
+}
+
+function evalOpamp5Stage(el, vP, vM, vSupP, vSupM, dt, isDC) {
+  const span = Math.max(0, vSupP - vSupM);
+  const activeScale = Math.min(1, span / 1.5);
+  const vHi = Math.max(vSupM, vSupP - (el.vohDrop ?? 1.5));
+  const vLo = Math.min(vHi, vSupM + (el.volDrop ?? 0.02));
+  const vCenter = 0.5 * (vHi + vLo);
+  const gainEff = (el.gain || 100000) * activeScale;
+  const vDiff = (vP - vM) - (el.vos || 0);
+
+  let vStageOut;
+  if (isDC || dt <= 0) {
+    vStageOut = vCenter + gainEff * vDiff;
+  } else {
+    const gbw = el.gbw || 1e6;
+    const gain = Math.max(10, el.gain || 100000);
+    const tauOl = gain / (2 * Math.PI * gbw);
+    const alphaPole = dt / (tauOl + dt);
+    const vOutPrev = el.vOutPrev !== undefined ? el.vOutPrev : vCenter;
+    const rawDv = alphaPole * ((vCenter + gainEff * vDiff) - vOutPrev);
+    const dv = (el.sr && el.sr > 0)
+      ? Math.max(1e-6, el.sr * dt) * Math.tanh(rawDv / Math.max(1e-6, el.sr * dt))
+      : rawDv;
+    vStageOut = vOutPrev + dv;
+  }
+
+  const vLinearSat = softClampRail(vStageOut, vLo, vHi);
+  const vCmMax = vSupP - (el.vcmMaxDrop ?? 1.5);
+  const vCmMin = vSupM + (el.vcmMinDrop ?? 0);
+  const overHi = Math.max(0, Math.min(vP, vM) - vCmMax);
+  const underLo = Math.max(0, vCmMin - Math.max(vP, vM));
+  const cmViolation = overHi + underLo;
+  const cmAtten = cmViolation > 0 ? (1 / (1 + Math.pow(cmViolation / 0.15, 2))) : 1;
+  return cmAtten * vLinearSat + (1 - cmAtten) * vLo;
+}
+
 export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0) {
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
@@ -360,6 +406,15 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       const iOut = xSol[circuit.numNodes + el.branch] || 0;
       const vOut = vN(el.nOut);
       addMetric(el.name, 'OPAMP', iOut, Math.abs((el.vSat - Math.abs(vOut)) * iOut), el);
+    } else if (el.type === 'OPAMP5') {
+      const iOut = -(xSol[circuit.numNodes + el.branch] || 0);
+      const vOut = vN(el.nOut);
+      const vSupP = vN(el.nVp);
+      const vSupM = vN(el.nVm);
+      const vDrop = iOut >= 0 ? Math.max(0, vSupP - vOut) : Math.max(0, vOut - vSupM);
+      const span = Math.max(0, vSupP - vSupM);
+      const pQuiescent = span * (el.iq ?? 5e-4) * Math.min(1, span / 1.5);
+      addMetric(el.name, 'OPAMP5', iOut, Math.abs(vDrop * iOut) + pQuiescent, el);
     }
   }
 
@@ -431,7 +486,8 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
   const Vt = getThermalVoltage(ambientTempC);
   const GMIN = 1e-11;
   const hasOpamp = elements.some(e => e.type === 'OPAMP');
-  const hasNonlinear = hasOpamp || elements.some(e =>
+  const hasOpamp5 = elements.some(e => e.type === 'OPAMP5');
+  const hasNonlinear = hasOpamp || hasOpamp5 || elements.some(e =>
     e.type === 'D' || e.type === 'NPN' || e.type === 'PNP' ||
     e.type === 'NMOS' || e.type === 'PMOS' || e.type === 'NJF' || e.type === 'PJF' ||
     e.type === 'B' || e.type === 'BEHAV_V' || e.type === 'BEHAV_I' ||
@@ -442,6 +498,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
   const maxIters = hasNonlinear ? 180 : 40;
   let prevMaxDiff = Infinity;
   let stallCount = 0;
+  let prevStep = null;
 
   for (iter = 0; iter < maxIters; iter++) {
     const G = Array.from({ length: dim }, () => new Array(dim).fill(0));
@@ -763,6 +820,39 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         if (el.nP >= 0) G[b][el.nP] -= effGain;
         if (el.nM >= 0) G[b][el.nM] += effGain;
         z[b] += vTarget - effGain * vDiff;
+      } else if (el.type === 'OPAMP5') {
+        const b = numNodes + el.branch;
+        if (el.nOut >= 0) { G[el.nOut][b] += 1; G[b][el.nOut] += 1; }
+        G[b][b] -= Math.max(0.1, el.rout ?? 50);
+
+        const vP = el.nP >= 0 ? x[el.nP] : 0;
+        const vM = el.nM >= 0 ? x[el.nM] : 0;
+        const vVp = el.nVp >= 0 ? x[el.nVp] : 0;
+        const vVm = el.nVm >= 0 ? x[el.nVm] : 0;
+        const span = Math.max(0, vVp - vVm);
+        const activeScale = Math.min(1, span / 1.5);
+
+        if (el.ibias && activeScale > 0) {
+          const ib = el.ibias * activeScale;
+          stampI(el.nVp, el.nP, ib);
+          stampI(el.nVp, el.nM, ib);
+        }
+        if (el.iq && activeScale > 0) {
+          stampI(el.nVp, el.nVm, el.iq * activeScale);
+        }
+
+        const f0 = evalOpamp5Stage(el, vP, vM, vVp, vVm, dt, isDC);
+        const eps = 1e-6;
+        const dfP = (evalOpamp5Stage(el, vP + eps, vM, vVp, vVm, dt, isDC) - evalOpamp5Stage(el, vP - eps, vM, vVp, vVm, dt, isDC)) / (2 * eps);
+        const dfM = (evalOpamp5Stage(el, vP, vM + eps, vVp, vVm, dt, isDC) - evalOpamp5Stage(el, vP, vM - eps, vVp, vVm, dt, isDC)) / (2 * eps);
+        const dfVp = (evalOpamp5Stage(el, vP, vM, vVp + eps, vVm, dt, isDC) - evalOpamp5Stage(el, vP, vM, vVp - eps, vVm, dt, isDC)) / (2 * eps);
+        const dfVm = (evalOpamp5Stage(el, vP, vM, vVp, vVm + eps, dt, isDC) - evalOpamp5Stage(el, vP, vM, vVp, vVm - eps, dt, isDC)) / (2 * eps);
+
+        if (el.nP >= 0) G[b][el.nP] -= dfP;
+        if (el.nM >= 0) G[b][el.nM] -= dfM;
+        if (el.nVp >= 0) G[b][el.nVp] -= dfVp;
+        if (el.nVm >= 0) G[b][el.nVm] -= dfVm;
+        z[b] += f0 - (dfP * vP + dfM * vM + dfVp * vVp + dfVm * vVm);
       }
     }
 
@@ -789,16 +879,39 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
 
     if (hasNonlinear && maxDiff >= 1e-6) {
       let alpha = 1.0;
+      const opamp5Mode = !hasOpamp && hasOpamp5;
       if (hasOpamp && maxNodeDiff > 0.25) {
         alpha = Math.min(alpha, 0.25 / maxNodeDiff);
+      } else if (opamp5Mode && (iter > 0 || xInit !== null)) {
+        let dot = 0;
+        if (prevStep) {
+          for (let i = 0; i < numNodes; i++) dot += (xNext[i] - x[i]) * prevStep[i];
+        }
+        if (prevStep && dot < 0) {
+          stallCount += 2;
+        } else {
+          if (maxNodeDiff < 0.01) stallCount = 0;
+          else if (maxDiff < prevMaxDiff * 0.6) stallCount = Math.max(0, stallCount - 2);
+          if (maxNodeDiff > 1.0) alpha = Math.min(alpha, 1.0 / maxNodeDiff);
+        }
       }
-      if (maxDiff > prevMaxDiff * 0.9) {
-        stallCount++;
-      } else if (maxDiff < prevMaxDiff * 0.7) {
-        stallCount = Math.max(0, stallCount - 1);
+      if (!opamp5Mode) {
+        if (maxDiff > prevMaxDiff * 0.9) {
+          stallCount++;
+        } else if (maxDiff < prevMaxDiff * 0.7) {
+          stallCount = Math.max(0, stallCount - 1);
+        }
       }
       if (stallCount > 4) {
-        alpha = Math.min(alpha, stallCount > 30 ? 0.02 : (stallCount > 15 ? 0.1 : 0.4));
+        if (opamp5Mode) {
+          alpha = Math.min(alpha, Math.pow(0.5, Math.min(12, Math.floor((stallCount - 2) / 2))));
+        } else {
+          alpha = Math.min(alpha, stallCount > 30 ? 0.02 : (stallCount > 15 ? 0.1 : 0.4));
+        }
+      }
+      if (opamp5Mode) {
+        prevStep = new Array(numNodes);
+        for (let i = 0; i < numNodes; i++) prevStep[i] = xNext[i] - x[i];
       }
       if (alpha < 1.0) {
         for (let i = 0; i < dim; i++) {
@@ -816,7 +929,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
       converged = true;
       break;
     }
-    if (hasNonlinear && !hasOpamp && iter === 110) {
+    if (hasNonlinear && !hasOpamp && !hasOpamp5 && iter === 110) {
       x = new Array(dim).fill(0);
       stallCount = 0;
       prevMaxDiff = Infinity;
@@ -852,12 +965,26 @@ export function runCircuitAnalysis(circuit, config) {
           : ((el.n1 >= 0 ? xInit[el.n1] : 0) - (el.n2 >= 0 ? xInit[el.n2] : 0));
         el.vPrev = vIc;
         el.iPrev = 0;
+      } else if (el.type === 'OPAMP5') {
+        el.vOutPrev = el.nOut >= 0 ? (xInit[el.nOut] || 0) : 0;
       }
     }
     opSol = solveNonlinearStep(circuit, 0, 1e-12, false, 'BE', xInit, {}, ambientTempC);
     if (!opSol.converged) nonConvergedCount++;
   } else {
     opSol = solveNonlinearStep(circuit, 0, 0, true, 'TRAP', null, {}, ambientTempC);
+    if (!opSol.converged && circuit.elements.some(e => e.type === 'OPAMP5')) {
+      const op5List = circuit.elements.filter(e => e.type === 'OPAMP5');
+      const origGains = op5List.map(e => e.gain);
+      let xWarm = null;
+      for (const scaleGain of [100, 2000]) {
+        op5List.forEach((e, idx) => { e.gain = Math.min(origGains[idx], scaleGain); });
+        const step = solveNonlinearStep(circuit, 0, 0, true, 'TRAP', xWarm, {}, ambientTempC);
+        xWarm = step.x;
+      }
+      op5List.forEach((e, idx) => { e.gain = origGains[idx]; });
+      opSol = solveNonlinearStep(circuit, 0, 0, true, 'TRAP', xWarm, {}, ambientTempC);
+    }
     if (!opSol.converged) nonConvergedCount++;
     for (const el of circuit.elements) {
       if (el.type === 'C') {
@@ -876,6 +1003,8 @@ export function runCircuitAnalysis(circuit, config) {
         el.isPrev = is;
         el.vpPrev = ip * el.rp;
         el.vsPrev = is * el.rs;
+      } else if (el.type === 'OPAMP5') {
+        el.vOutPrev = el.nOut >= 0 ? (opSol.x[el.nOut] || 0) : 0;
       }
     }
   }
@@ -962,6 +1091,8 @@ export function runCircuitAnalysis(circuit, config) {
           el.history.push({ t, v1, i1, v2, i2 });
         } else if (el.type === 'SW') {
           if (el._nextState !== undefined) el.state = el._nextState;
+        } else if (el.type === 'OPAMP5') {
+          el.vOutPrev = el.nOut >= 0 ? (xCur[el.nOut] || 0) : 0;
         }
       }
 
@@ -1170,6 +1301,26 @@ export function runCircuitAnalysis(circuit, config) {
           if (el.nOut >= 0) { A[el.nOut][br].re += 1; A[br][el.nOut].re += 1; }
           if (el.nP >= 0) A[br][el.nP].re -= el.gain;
           if (el.nM >= 0) A[br][el.nM].re += el.gain;
+        } else if (el.type === 'OPAMP5') {
+          const br = circuit.numNodes + el.branch;
+          if (el.nOut >= 0) { A[el.nOut][br].re += 1; A[br][el.nOut].re += 1; }
+          A[br][br].re -= Math.max(0.1, el.rout ?? 50);
+          const vP = el.nP >= 0 ? (opSol.x[el.nP] || 0) : 0;
+          const vM = el.nM >= 0 ? (opSol.x[el.nM] || 0) : 0;
+          const vVp = el.nVp >= 0 ? (opSol.x[el.nVp] || 0) : 0;
+          const vVm = el.nVm >= 0 ? (opSol.x[el.nVm] || 0) : 0;
+          const eps = 1e-6;
+          const dfP = (evalOpamp5Static(el, vP + eps, vM, vVp, vVm) - evalOpamp5Static(el, vP - eps, vM, vVp, vVm)) / (2 * eps);
+          const dfM = (evalOpamp5Static(el, vP, vM + eps, vVp, vVm) - evalOpamp5Static(el, vP, vM - eps, vVp, vVm)) / (2 * eps);
+          const gbw = el.gbw || 1e6;
+          const gain = Math.max(10, el.gain || 100000);
+          const tauOl = gain / (2 * Math.PI * gbw);
+          const wt = w * tauOl;
+          const denom = 1 + wt * wt;
+          const reScale = 1 / denom;
+          const imScale = -wt / denom;
+          if (el.nP >= 0) { A[br][el.nP].re -= dfP * reScale; A[br][el.nP].im -= dfP * imScale; }
+          if (el.nM >= 0) { A[br][el.nM].re -= dfM * reScale; A[br][el.nM].im -= dfM * imScale; }
         }
       }
 

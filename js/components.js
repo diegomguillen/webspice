@@ -7,7 +7,7 @@ import { APP } from './state.js';
 
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
-  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, SUBCKT: 55, ELOAD: 40,
+  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, SUBCKT: 55, ELOAD: 40,
   V: 0, V1P: 0, I: 0, C: 45
 };
 
@@ -258,6 +258,33 @@ export const COMPONENT_DEFS = {
     ],
     defaultProps: { model: 'TL072', gain: '200k', vSat: '13.5' }
   },
+  OPAMP5: {
+    label: 'OpAmp Real 5 Pines (V+/V-)',
+    short: 'OPAMP5',
+    prefix: 'U',
+    category: 'Activos',
+    color: '#14b8a6',
+    pins: [
+      { name: '+', x: -40, y: -20 },
+      { name: '-', x: -40, y: 20 },
+      { name: 'V+', x: 0, y: -40 },
+      { name: 'V-', x: 0, y: 40 },
+      { name: 'OUT', x: 40, y: 0 }
+    ],
+    defaultProps: {
+      model: 'LM358',
+      gain: '100k',
+      gbw: '1Meg',
+      sr: '0.3Meg',
+      vos: '2m',
+      ibias: '45n',
+      vohDrop: '1.5',
+      volDrop: '0.02',
+      vcmMaxDrop: '1.5',
+      vcmMinDrop: '0',
+      rout: '50'
+    }
+  },
   SW: {
     label: 'Interruptor (Switch)',
     short: 'SW',
@@ -381,4 +408,10 @@ export const DEFAULT_SPICE_LIBRARY = `* Librería Estándar WebSPICE (.MODEL)
 * Amplificadores Operacionales (Macromodelo SPICE)
 .MODEL TL072 OPAMP(GAIN=200k VSAT=13.5)
 .MODEL LM741 OPAMP(GAIN=100k VSAT=14)
-.MODEL NE5532 OPAMP(GAIN=100k VSAT=13.5)`;
+.MODEL NE5532 OPAMP(GAIN=100k VSAT=13.5)
+
+* Amplificadores Operacionales Reales 5 Pines (V+, V-, GBW, Slew Rate, Vcm)
+.MODEL LM358 OPAMP5(GAIN=100k GBW=1Meg SR=0.3Meg VOS=2m IBIAS=45n VOHDROP=1.5 VOLDROP=0.02 VCMMAXDROP=1.5 VCMMINDROP=0 ROUT=50)
+.MODEL LM324 OPAMP5(GAIN=100k GBW=1.2Meg SR=0.5Meg VOS=2m IBIAS=45n VOHDROP=1.5 VOLDROP=0.02 VCMMAXDROP=1.5 VCMMINDROP=0 ROUT=50)
+.MODEL MCP6002 OPAMP5(GAIN=100k GBW=1Meg SR=0.6Meg VOS=4.5m IBIAS=1p VOHDROP=0.025 VOLDROP=0.025 VCMMAXDROP=-0.3 VCMMINDROP=-0.3 ROUT=100)
+.MODEL TL072_5P OPAMP5(GAIN=200k GBW=3Meg SR=13Meg VOS=3m IBIAS=65p VOHDROP=1.5 VOLDROP=1.5 VCMMAXDROP=1.5 VCMMINDROP=3.0 ROUT=50)`;

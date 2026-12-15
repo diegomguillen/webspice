@@ -828,6 +828,18 @@ function renderPropertyInspector() {
     addModelSelector(['OPAMP']);
     addField('Ganancia Lazo Abierto (Aol)', 'gain');
     addField('Tensión Saturación ±Vsat (V)', 'vSat');
+  } else if (comp.type === 'OPAMP5') {
+    addModelSelector(['OPAMP5']);
+    addField('Ganancia DC (Aol)', 'gain');
+    addField('Ancho Banda Ganancia Unit. GBW (Hz)', 'gbw');
+    addField('Slew Rate SR (V/s, ej. 0.3Meg)', 'sr');
+    addField('Offset Entrada Vos (V, ej. 2m)', 'vos');
+    addField('Corriente Polariz. Entrada Ibias (A)', 'ibias');
+    addField('Caída Salida Alta V+ − VOH (V)', 'vohDrop');
+    addField('Saturación Baja VOL − V- (V)', 'volDrop');
+    addField('Límite Modo Común Sup. V+ − Vcm (V)', 'vcmMaxDrop');
+    addField('Límite Modo Común Inf. Vcm − V- (V)', 'vcmMinDrop');
+    addField('Impedancia Salida Rout (Ω)', 'rout');
   } else if (comp.type === 'SUBCKT') {
     const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
     if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);

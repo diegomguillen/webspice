@@ -329,5 +329,41 @@ export const PRESET_CIRCUITS = {
       { id: 'p1', x: -140, y: -20, nodeName: 'N001', color: '#00e5ff', label: 'Vgate', visible: true },
       { id: 'p2', x: 20, y: -60, nodeName: 'N003', color: '#f59e0b', label: 'Vdrain', visible: true }
     ]
+  },
+
+  current_sense_lm358: {
+    simType: 'TRAN',
+    tranStop: '4m',
+    tranStep: '5u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'Vload', x: -220, y: 0, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '0', pulseV1: '0', pulseV2: '12', pulseFreq: '500', pulseDuty: '50' } },
+      { id: 'c2', type: 'R', name: 'Rload', x: -160, y: -40, rotation: 0, props: { value: '12' } },
+      { id: 'c3', type: 'R', name: 'Rshunt', x: -120, y: 0, rotation: 90, props: { value: '0.1' } },
+      { id: 'c4', type: 'OPAMP5', name: 'U1', x: 20, y: -20, rotation: 0, props: { model: 'LM358', gain: '100k', gbw: '1Meg', sr: '0.3Meg', vos: '2m', ibias: '45n', vohDrop: '1.5', volDrop: '0.02', vcmMaxDrop: '1.5', vcmMinDrop: '0', rout: '50' } },
+      { id: 'c5', type: 'V1P', name: 'Vcc', x: 20, y: -100, rotation: 0, props: { wave: 'DC', dc: '5', acMag: '0' } },
+      { id: 'c6', type: 'R', name: 'Rg', x: -60, y: 40, rotation: 90, props: { value: '1k' } },
+      { id: 'c7', type: 'R', name: 'Rf', x: 20, y: 100, rotation: 0, props: { value: '20k' } },
+      { id: 'c8', type: 'R', name: 'Rmon', x: 120, y: 20, rotation: 90, props: { value: '10k' } },
+      { id: 'c9', type: 'GND', name: 'GND', x: -220, y: 60, rotation: 0, props: {} },
+      { id: 'c10', type: 'GND', name: 'GND', x: -120, y: 60, rotation: 0, props: {} },
+      { id: 'c11', type: 'GND', name: 'GND', x: -60, y: 100, rotation: 0, props: {} },
+      { id: 'c12', type: 'GND', name: 'GND', x: 20, y: 60, rotation: 0, props: {} },
+      { id: 'c13', type: 'GND', name: 'GND', x: 120, y: 80, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -220, y1: -40, x2: -200, y2: -40 },
+      { id: 'w2', x1: -120, y1: -40, x2: -20, y2: -40 },
+      { id: 'w3', x1: 20, y1: -80, x2: 20, y2: -60 },
+      { id: 'w4', x1: 20, y1: 20, x2: 20, y2: 40 },
+      { id: 'w5', x1: -60, y1: 0, x2: -20, y2: 0 },
+      { id: 'w6', x1: -20, y1: 0, x2: -20, y2: 100 },
+      { id: 'w7', x1: 60, y1: -20, x2: 120, y2: -20 },
+      { id: 'w8', x1: 60, y1: -20, x2: 60, y2: 100 }
+    ],
+    probes: [
+      { id: 'p1', x: -80, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#00e5ff', label: 'V_Shunt', visible: true },
+      { id: 'p2', x: 100, y: -20, kind: 'V', unit: 'V', nodeName: 'N005', color: '#10b981', label: 'Vout_LM358', visible: true },
+      { id: 'p3', x: -120, y: -16, kind: 'I', unit: 'A', traceKey: 'I(Rshunt)', nodeName: 'Rshunt', compName: 'Rshunt', color: '#f59e0b', label: 'I(Rshunt)', visible: true }
+    ]
   }
 };

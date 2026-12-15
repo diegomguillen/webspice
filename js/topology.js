@@ -167,6 +167,8 @@ export function updateTopologyAndNetlist() {
       lines.push(APP.spiceSubckts[p.model] ? `${spiceSubcktName(c.name)} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${spiceCardName('M', c.name)} ${n[1]} ${n[0]} ${n[2]} ${n[2]} ${p.model || c.type} W=${p.w || 1} L=${p.l || 1}`);
     } else if (c.type === 'OPAMP') {
       lines.push(`${spiceCardName('U', c.name)} ${n[0]} ${n[1]} ${n[2]} ${p.model || 'TL072'}`);
+    } else if (c.type === 'OPAMP5') {
+      lines.push(`${spiceCardName('U', c.name)} ${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${p.model || 'LM358'}`);
     } else if (c.type === 'SW') {
       const rVal = p.state === 'CLOSED' ? (p.rOn || '0.01') : (p.rOff || '100Meg');
       lines.push(`R_${c.name} ${n[0]} ${n[1]} ${rVal} ; Switch ${p.state}`);
@@ -177,7 +179,7 @@ export function updateTopologyAndNetlist() {
 
   const usedModels = new Set();
   for (const c of APP.components) {
-    if (['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'SUBCKT'].includes(c.type) && c.props?.model) {
+    if (['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'SUBCKT'].includes(c.type) && c.props?.model) {
       usedModels.add(c.props.model);
     }
   }
@@ -205,6 +207,8 @@ export function updateTopologyAndNetlist() {
           lines.push(`.MODEL ${mName} ${compSample.type}(VTO=${compSample.props.vto || (compSample.type === 'NMOS' ? '2.0' : '-2.0')} KP=${compSample.props.kp || '0.5'} LAMBDA=${compSample.props.lambda || '0.01'})`);
         } else if (compSample?.type === 'OPAMP') {
           lines.push(`.MODEL ${mName} OPAMP(GAIN=${compSample.props.gain || '100k'} VSAT=${compSample.props.vSat || '15'})`);
+        } else if (compSample?.type === 'OPAMP5') {
+          lines.push(`.MODEL ${mName} OPAMP5(GAIN=${compSample.props.gain || '100k'} GBW=${compSample.props.gbw || '1Meg'} SR=${compSample.props.sr || '0.3Meg'} VOS=${compSample.props.vos || '2m'} IBIAS=${compSample.props.ibias || '45n'} VOHDROP=${compSample.props.vohDrop ?? '1.5'} VOLDROP=${compSample.props.volDrop ?? '0.02'} VCMMAXDROP=${compSample.props.vcmMaxDrop ?? '1.5'} VCMMINDROP=${compSample.props.vcmMinDrop ?? '0'} ROUT=${compSample.props.rout || '50'})`);
         }
       }
     });
@@ -415,6 +419,25 @@ export function buildCircuitElementsFromSchematic() {
         branch: branchCount++,
         gain: parseSpiceValue(p.gain || '100k'),
         vSat: parseSpiceValue(p.vSat || '13.5')
+      });
+    } else if (c.type === 'OPAMP5') {
+      const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
+      elements.push({
+        type: 'OPAMP5', name: c.name,
+        nP: nodes[0], nM: nodes[1], nVp: nodes[2], nVm: nodes[3], nOut: nodes[4],
+        branch: branchCount++,
+        gain: Math.max(10, parseNum(p.gain ?? '100k', 100000)),
+        gbw: Math.max(100, parseNum(p.gbw ?? '1Meg', 1e6)),
+        sr: Math.max(0, parseNum(p.sr ?? '0.3Meg', 0.3e6)),
+        vos: parseNum(p.vos ?? '2m', 2e-3),
+        ibias: Math.max(0, parseNum(p.ibias ?? '45n', 45e-9)),
+        vohDrop: parseNum(p.vohDrop ?? '1.5', 1.5),
+        volDrop: parseNum(p.volDrop ?? '0.02', 0.02),
+        vcmMaxDrop: parseNum(p.vcmMaxDrop ?? '1.5', 1.5),
+        vcmMinDrop: parseNum(p.vcmMinDrop ?? '0', 0),
+        rout: Math.max(0.1, parseNum(p.rout ?? '50', 50)),
+        iq: 5e-4,
+        vPrev: 0
       });
     }
 

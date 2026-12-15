@@ -299,10 +299,15 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       break;
 
     case 'OPAMP':
+    case 'OPAMP5':
       ctx.beginPath();
       ctx.moveTo(-40, -20); ctx.lineTo(-22, -20);
       ctx.moveTo(-40, 20); ctx.lineTo(-22, 20);
       ctx.moveTo(22, 0); ctx.lineTo(40, 0);
+      if (comp.type === 'OPAMP5') {
+        ctx.moveTo(0, -40); ctx.lineTo(0, -15);
+        ctx.moveTo(0, 40); ctx.lineTo(0, 15);
+      }
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(-22, -30); ctx.lineTo(22, 0); ctx.lineTo(-22, 30); ctx.closePath();
@@ -314,6 +319,13 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.moveTo(-14, -17); ctx.lineTo(-14, -11);
       ctx.moveTo(-17, 14); ctx.lineTo(-11, 14);
       ctx.stroke();
+      if (comp.type === 'OPAMP5') {
+        ctx.font = 'bold 8px "JetBrains Mono", monospace';
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText('V+', 3, -27);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText('V-', 3, 33);
+      }
       break;
 
     case 'PORT':
@@ -373,8 +385,8 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.fillStyle = isSelected ? '#00e5ff' : '#e2e8f0';
     const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'I', 'ELOAD', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
-    const lx = isVert ? comp.x + 26 : comp.x - 16;
-    const ly = isVert ? comp.y - 6 : comp.y - 18;
+    const lx = isVert ? comp.x + 26 : (comp.type === 'OPAMP5' ? comp.x + 14 : comp.x - 16);
+    const ly = isVert ? comp.y - 6 : (comp.type === 'OPAMP5' ? comp.y - 26 : comp.y - 18);
     ctx.fillText(comp.name, lx, ly);
 
     let valLabel = '';
@@ -392,7 +404,7 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     else if (comp.type === 'VAC') valLabel = `${String(pr.sinAmp || '').replace(/V$/i, '')}V @ ${String(pr.sinFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'VPULSE') valLabel = `PUL ${String(pr.pulseV2 || '').replace(/V$/i, '')}V @ ${String(pr.pulseFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'I') valLabel = `${String(pr.dc || '').replace(/A$/i, '')}A`;
-    else if (['D', 'DS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'SUBCKT'].includes(comp.type)) valLabel = pr.model;
+    else if (['D', 'DS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'SUBCKT'].includes(comp.type)) valLabel = pr.model;
     else if (comp.type === 'DZ') valLabel = `${pr.model} (${pr.bv}V)`;
     else if (comp.type === 'TVS') valLabel = `${pr.model} (±${pr.bv}V)`;
     else if (comp.type === 'SW') valLabel = pr.state === 'CLOSED' ? 'ON' : 'OFF';

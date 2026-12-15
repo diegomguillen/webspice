@@ -294,6 +294,17 @@ export function applyModelToComponent(comp, modelName) {
   } else if (comp.type === 'OPAMP') {
     if (p.GAIN) comp.props.gain = p.GAIN;
     if (p.VSAT) comp.props.vSat = p.VSAT;
+  } else if (comp.type === 'OPAMP5') {
+    if (p.GAIN !== undefined) comp.props.gain = p.GAIN;
+    if (p.GBW !== undefined) comp.props.gbw = p.GBW;
+    if (p.SR !== undefined) comp.props.sr = p.SR;
+    if (p.VOS !== undefined) comp.props.vos = p.VOS;
+    if (p.IBIAS !== undefined) comp.props.ibias = p.IBIAS;
+    if (p.VOHDROP !== undefined) comp.props.vohDrop = p.VOHDROP;
+    if (p.VOLDROP !== undefined) comp.props.volDrop = p.VOLDROP;
+    if (p.VCMMAXDROP !== undefined) comp.props.vcmMaxDrop = p.VCMMAXDROP;
+    if (p.VCMMINDROP !== undefined) comp.props.vcmMinDrop = p.VCMMINDROP;
+    if (p.ROUT !== undefined) comp.props.rout = p.ROUT;
   }
   if (p.RTHJA !== undefined) {
     comp.props.rthJa = p.RTHJA;
@@ -429,7 +440,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
       }
     } else if (['R', 'C', 'L', 'V', 'I', 'D', 'Q', 'M', 'U', 'J'].includes(kind) && tokens.length >= 4) {
       parsedItems.push({ kind, name, tokens, raw: line });
-      const nodeCount = (kind === 'Q' || kind === 'M' || kind === 'U' || kind === 'J') ? 3 : 2;
+      const nodeCount = (kind === 'U' && tokens.length >= 7) ? 5 : ((kind === 'Q' || kind === 'M' || kind === 'U' || kind === 'J') ? 3 : 2);
       for (let i = 1; i <= nodeCount; i++) regNode(tokens[i]);
     }
   }
@@ -691,12 +702,37 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         state: false
       });
     } else if (kind === 'U') {
-      const mod = modMap[tokens[4]];
-      const mp = mod?.params || {};
-      elements.push({
-        type: 'OPAMP', name, nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
-        branch: branchCount++, gain: parseSpiceValue(mp.GAIN || '100k'), vSat: parseSpiceValue(mp.VSAT || '13.5')
-      });
+      const is5Pin = tokens.length >= 7 || modMap[tokens[6]]?.type === 'OPAMP5';
+      if (is5Pin) {
+        const mod = modMap[tokens[6]];
+        const mp = mod?.params || {};
+        const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
+        elements.push({
+          type: 'OPAMP5', name,
+          nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]),
+          nVp: resolveNode(tokens[3]), nVm: resolveNode(tokens[4]), nOut: resolveNode(tokens[5]),
+          branch: branchCount++,
+          gain: Math.max(10, parseNum(mp.GAIN ?? '100k', 100000)),
+          gbw: Math.max(100, parseNum(mp.GBW ?? '1Meg', 1e6)),
+          sr: Math.max(0, parseNum(mp.SR ?? '0.3Meg', 0.3e6)),
+          vos: parseNum(mp.VOS ?? '2m', 2e-3),
+          ibias: Math.max(0, parseNum(mp.IBIAS ?? '45n', 45e-9)),
+          vohDrop: parseNum(mp.VOHDROP ?? '1.5', 1.5),
+          volDrop: parseNum(mp.VOLDROP ?? '0.02', 0.02),
+          vcmMaxDrop: parseNum(mp.VCMMAXDROP ?? '1.5', 1.5),
+          vcmMinDrop: parseNum(mp.VCMMINDROP ?? '0', 0),
+          rout: Math.max(0.1, parseNum(mp.ROUT ?? '50', 50)),
+          iq: 5e-4,
+          vPrev: 0
+        });
+      } else {
+        const mod = modMap[tokens[4]];
+        const mp = mod?.params || {};
+        elements.push({
+          type: 'OPAMP', name, nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
+          branch: branchCount++, gain: parseSpiceValue(mp.GAIN || '100k'), vSat: parseSpiceValue(mp.VSAT || '13.5')
+        });
+      }
     }
 
     if (elements.length > prevCount) {

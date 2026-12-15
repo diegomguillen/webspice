@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseSpiceValue } from '../js/utils.js';
+import { APP } from '../js/state.js';
+import { DEFAULT_SPICE_LIBRARY } from '../js/components.js';
+import { PRESET_CIRCUITS } from '../js/presets.js';
 import { parseSpiceLibraryText, parseNetlistTextToCircuit } from '../js/spice-parser.js';
+import { updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from '../js/topology.js';
 import { runCircuitAnalysis } from '../js/solver.js';
 
 test('parseSpiceValue maneja sufijos SI incluyendo femto (f) y unidades', () => {
@@ -264,4 +268,123 @@ M1 D G S S MMOD
   assert.ok(parsed.subckts.FET_GDS.pinWarning.includes('G, D, S'));
   assert.equal(parsed.subckts.FET_4PIN.pinStatus, 'mismatch');
   assert.ok(parsed.subckts.FET_4PIN.pinWarning.includes('4 pines'));
+});
+
+test('OPAMP5 LM358: saturación asimétrica (VOL~20mV, VOH~VCC-1.5V) y límite modo común', () => {
+  const lib = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+  const runCase = (vinVal, vccVal = 5) => {
+    const net = `
+Vcc vcc 0 DC ${vccVal}
+Vin in 0 DC ${vinVal}
+Rg fb 0 1k
+Rf out fb 20k
+U1 in fb vcc 0 out LM358
+.OP
+.END
+`;
+    const { circuit } = parseNetlistTextToCircuit(net, lib.models, lib.subckts);
+    return runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 27 });
+  };
+
+  // Entrada 0V en fuente simple: no baja a tensión negativa, se queda cerca de VOL ~ 20mV
+  const resZero = runCase(0);
+  assert.equal(resZero.opSol.converged, true);
+  assert.ok(resZero.simResult.traces.out[0] >= 0 && resZero.simResult.traces.out[0] < 0.08,
+    `Salida a 0V esperada ~0.02V, obtenida ${resZero.simResult.traces.out[0]}`);
+
+  // Zona lineal: Vin=0.1V -> 21 * (0.1 - 0.002) = ~2.058V
+  const resLin = runCase(0.1);
+  assert.ok(Math.abs(resLin.simResult.traces.out[0] - 2.058) < 0.05,
+    `Salida lineal esperada ~2.06V, obtenida ${resLin.simResult.traces.out[0]}`);
+
+  // Saturación superior LM358: Vin=0.5V -> satura en ~VCC - 1.5V = 3.5V
+  const resSat = runCase(0.5);
+  assert.ok(Math.abs(resSat.simResult.traces.out[0] - 3.5) < 0.08,
+    `Saturación alta esperada ~3.50V, obtenida ${resSat.simResult.traces.out[0]}`);
+
+  // Modo común fuera de rango (ambas entradas sobre VCC-1.5V=3.5V, V+ > V-):
+  // un OpAmp ideal daría +VOH (3.5V), pero el LM358 real pierde modo común y recorta hacia abajo
+  const netCmFail = `
+Vcc vcc 0 DC 5
+Vp vp 0 DC 4.3
+Vm vm 0 DC 4.2
+U1 vp vm vcc 0 out LM358
+.OP
+.END
+`;
+  const { circuit: cCm } = parseNetlistTextToCircuit(netCmFail, lib.models, lib.subckts);
+  const resCm = runCircuitAnalysis(cCm, { simType: 'OP', ambientTempC: 27 });
+  assert.ok(resCm.simResult.traces.out[0] < 1.0,
+    `Fuera de modo común LM358 debe recortar/caer, obtenido ${resCm.simResult.traces.out[0]}`);
+});
+
+test('OPAMP5 LM358: ancho de banda GBW en .AC y Slew Rate en .TRAN', () => {
+  const lib = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+  // Punto DC lineal: 0.25V * 20 = 5.0V (dentro de [0.02V .. 10.5V] con Vcc=12V)
+  const netAc = `
+Vcc vcc 0 DC 12
+Vin in 0 DC 0.25 AC 1
+Rg fb 0 1k
+Rf out fb 19k
+U1 in fb vcc 0 out LM358
+.AC DEC 20 1k 1Meg
+.END
+`;
+  const { circuit: cAc } = parseNetlistTextToCircuit(netAc, lib.models, lib.subckts);
+  const resAc = runCircuitAnalysis(cAc, { simType: 'AC', acPoints: '20', acStart: '1k', acStop: '1Meg', ambientTempC: 27 });
+  // Ganancia DC = 20 (+26.02 dB); fc ≈ 1MHz / 20 = 50 kHz (-3dB ≈ +23 dB)
+  const gLow = resAc.simResult.traces.out[0];
+  const idx50k = resAc.simResult.xAxis.findIndex(f => f >= 50e3);
+  const g50k = resAc.simResult.traces.out[idx50k];
+  assert.ok(Math.abs(gLow - 26.02) < 0.3, `Ganancia baja frec. esperada ~26 dB, obtenida ${gLow}`);
+  assert.ok(Math.abs((gLow - g50k) - 3.0) < 1.0, `Caída a 50kHz esperada ~3dB, obtenida ${gLow - g50k}`);
+
+  // Slew rate en seguidor ante escalón 0.5V -> 3.5V (ΔV = 3V, SR=0.3V/us -> ~10us)
+  const netSr = `
+Vcc vcc 0 DC 12
+Vin in 0 PULSE(0.5 3.5 10u 10n 10n 50u 100u)
+U1 in out vcc 0 out LM358
+.TRAN 0.5u 40u
+.END
+`;
+  const { circuit: cSr } = parseNetlistTextToCircuit(netSr, lib.models, lib.subckts);
+  const resSr = runCircuitAnalysis(cSr, { simType: 'TRAN', tranStep: '0.5u', tranStop: '40u', ambientTempC: 27 });
+  assert.equal(resSr.nonConvergedCount, 0);
+  const idx15u = resSr.simResult.xAxis.findIndex(t => t >= 15e-6);
+  const idx35u = resSr.simResult.xAxis.findIndex(t => t >= 35e-6);
+  // A t=15us (5us tras el escalón), debe haber subido aprox. 0.5 + 5us*0.3V/us = ~2.0V (no 3.5V)
+  assert.ok(resSr.simResult.traces.out[idx15u] > 1.4 && resSr.simResult.traces.out[idx15u] < 2.6,
+    `Rampa slew rate a 15us esperada ~2.0V, obtenida ${resSr.simResult.traces.out[idx15u]}`);
+  assert.ok(Math.abs(resSr.simResult.traces.out[idx35u] - 3.5) < 0.05,
+    `Estado estacionario esperado ~3.5V, obtenido ${resSr.simResult.traces.out[idx35u]}`);
+});
+
+test('Preset current_sense_lm358 simula sensado de corriente low-side con shunt y LM358', () => {
+  const lib = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+  APP.spiceModels = lib.models;
+  APP.spiceSubckts = lib.subckts;
+  const preset = PRESET_CIRCUITS.current_sense_lm358;
+  APP.components = JSON.parse(JSON.stringify(preset.components));
+  APP.wires = JSON.parse(JSON.stringify(preset.wires));
+  APP.probes = JSON.parse(JSON.stringify(preset.probes));
+  updateTopologyAndNetlist();
+  const circuit = buildCircuitElementsFromSchematic();
+  const res = runCircuitAnalysis(circuit, {
+    simType: preset.simType,
+    tranStep: preset.tranStep,
+    tranStop: preset.tranStop,
+    ambientTempC: 27
+  });
+  assert.equal(res.nonConvergedCount, 0);
+  const iShunt = res.simResult.traces['I(Rshunt)'];
+  const iMax = Math.max(...iShunt);
+  const iMin = Math.min(...iShunt);
+  assert.ok(Math.abs(iMax - 12 / 12.1) < 0.02, `Corriente pico shunt esperada ~0.992A, obtenida ${iMax}`);
+  assert.ok(Math.abs(iMin) < 0.01, `Corriente mínima esperada ~0A, obtenida ${iMin}`);
+  // Salida del LM358 (nodo conectado al pin OUT de U1): pico ~ 21 * (0.0992 - 0.002) ≈ 2.04V, mínimo ~0.02V
+  const u1El = circuit.elements.find(e => e.type === 'OPAMP5' && e.name === 'U1');
+  const outNodeName = circuit.nodeNames[u1El.nOut];
+  const vOut = res.simResult.traces[outNodeName];
+  assert.ok(Math.abs(Math.max(...vOut) - 2.04) < 0.08, `Vout pico esperado ~2.04V, obtenido ${Math.max(...vOut)}`);
+  assert.ok(Math.min(...vOut) >= 0 && Math.min(...vOut) < 0.06, `Vout mínimo esperado ~0.02V, obtenido ${Math.min(...vOut)}`);
 });
