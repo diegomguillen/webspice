@@ -13,6 +13,7 @@ import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
+import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
 import {
   encodeSharePayload,
   decodeSharePayload,
@@ -2034,6 +2035,306 @@ document.getElementById('btnOpenSharePreview')?.addEventListener('click', async 
   await refreshShareModalUrl();
   window.open(lastGeneratedShareUrl, '_blank');
 });
+
+// ============================================================================
+// OPTIMIZADOR DE PARÁMETROS (GOAL-SEEK + SERIES COMERCIALES E12/E24/E96)
+// ============================================================================
+const OPTIMIZABLE_PARAM_SPECS = {
+  R: [{ prop: 'value', label: 'Resistencia (Ω)', min: '1', max: '10Meg', commercial: true, unit: 'Ω' }],
+  C: [
+    { prop: 'value', label: 'Capacitancia (F)', min: '1p', max: '10m', commercial: true, unit: 'F' },
+    { prop: 'esr', label: 'ESR (Ω)', min: '0.001', max: '100', commercial: false, unit: 'Ω' }
+  ],
+  L: [
+    { prop: 'value', label: 'Inductancia (H)', min: '1u', max: '1', commercial: true, unit: 'H' },
+    { prop: 'esr', label: 'DCR / ESR (Ω)', min: '0.001', max: '100', commercial: false, unit: 'Ω' }
+  ],
+  V: [{ prop: 'dc', label: 'Voltaje DC (V)', min: '0.1', max: '50', commercial: false, unit: 'V' }],
+  V1P: [{ prop: 'dc', label: 'Voltaje DC (V)', min: '0.1', max: '50', commercial: false, unit: 'V' }],
+  VAC: [{ prop: 'sinAmp', label: 'Amplitud AC / SIN (V)', min: '0.1', max: '50', commercial: false, unit: 'V' }],
+  I: [{ prop: 'dc', label: 'Corriente DC (A)', min: '1u', max: '5', commercial: false, unit: 'A' }]
+};
+
+function setupOptimizerModal() {
+  const modal = document.getElementById('optimizerModal');
+  const btnOpen = document.getElementById('btnOpenOptimizer');
+  const btnClose = document.getElementById('btnCloseOptimizer');
+  const probeSel = document.getElementById('optProbeSelect');
+  const metricSel = document.getElementById('optMetricSelect');
+  const acFreqGroup = document.getElementById('optAcFreqGroup');
+  const acFreqInput = document.getElementById('optAcFreqInput');
+  const targetInput = document.getElementById('optTargetInput');
+  const compSel = document.getElementById('optCompSelect');
+  const propSel = document.getElementById('optPropSelect');
+  const minInput = document.getElementById('optMinInput');
+  const maxInput = document.getElementById('optMaxInput');
+  const simModeInfo = document.getElementById('optSimModeInfo');
+  const btnRun = document.getElementById('btnRunOptimize');
+  const resultBox = document.getElementById('optResultBox');
+  const statusBanner = document.getElementById('optStatusBanner');
+  const exactValEl = document.getElementById('optExactVal');
+  const exactProbeEl = document.getElementById('optExactProbe');
+  const btnApplyExact = document.getElementById('btnApplyOptExact');
+  const commSection = document.getElementById('optCommercialSection');
+  const commCards = document.getElementById('optCommercialCards');
+
+  if (!modal || !btnOpen) return;
+
+  let lastOptimization = null;
+
+  const getProbeUnitForMetric = (probe, metric) => {
+    if (metric === 'ac_db') return 'dB';
+    if (metric === 'ac_phase') return '°';
+    return probe?.unit || (probe?.kind === 'I' ? 'A' : probe?.kind === 'P' ? 'W' : probe?.kind === 'T' ? '°C' : 'V');
+  };
+
+  const formatMetricReading = (val, probe, metric) => {
+    if (!Number.isFinite(val)) return '—';
+    if (metric === 'ac_db') return `${val.toFixed(2)} dB`;
+    if (metric === 'ac_phase') return `${val.toFixed(1)}°`;
+    return formatSI(val, getProbeUnitForMetric(probe, metric), 3);
+  };
+
+  const syncMetricVisibility = () => {
+    const m = metricSel.value;
+    acFreqGroup.classList.toggle('hidden', m !== 'ac_db' && m !== 'ac_phase');
+  };
+
+  const refreshPropOptions = () => {
+    const comp = APP.components.find(c => c.id === compSel.value);
+    propSel.innerHTML = '';
+    if (!comp) return;
+    const specs = OPTIMIZABLE_PARAM_SPECS[comp.type] || [];
+    specs.forEach(sp => {
+      const opt = document.createElement('option');
+      opt.value = sp.prop;
+      opt.textContent = sp.label;
+      propSel.appendChild(opt);
+    });
+    const activeSpec = specs[0];
+    if (activeSpec) {
+      const curVal = parseSpiceValue(comp.props?.[activeSpec.prop] ?? activeSpec.min);
+      let minV = parseSpiceValue(activeSpec.min);
+      let maxV = parseSpiceValue(activeSpec.max);
+      if (curVal > 0 && curVal < minV) minV = curVal / 10;
+      if (curVal > maxV) maxV = curVal * 10;
+      minInput.value = formatSpiceCompact(minV);
+      maxInput.value = formatSpiceCompact(maxV);
+    }
+  };
+
+  propSel?.addEventListener('change', () => {
+    const comp = APP.components.find(c => c.id === compSel.value);
+    const specs = OPTIMIZABLE_PARAM_SPECS[comp?.type] || [];
+    const activeSpec = specs.find(s => s.prop === propSel.value) || specs[0];
+    if (activeSpec) {
+      minInput.value = activeSpec.min;
+      maxInput.value = activeSpec.max;
+    }
+  });
+
+  compSel?.addEventListener('change', refreshPropOptions);
+  metricSel?.addEventListener('change', syncMetricVisibility);
+
+  const applyOptimizedValue = (compId, propKey, numVal) => {
+    const comp = APP.components.find(c => c.id === compId);
+    if (!comp || !Number.isFinite(numVal)) return;
+    saveHistory();
+    comp.props[propKey] = formatSpiceCompact(numVal);
+    updateTopologyAndNetlist();
+    renderPropertyInspector();
+    renderSchematic();
+    runSpiceSimulation(false);
+    showToast(`Optimización aplicada: ${comp.name}.${propKey} = ${comp.props[propKey]}`);
+  };
+
+  const openModal = () => {
+    updateTopologyAndNetlist();
+    probeSel.innerHTML = '';
+    if (APP.probes.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Sin sondas activas (añade una sonda primero)';
+      probeSel.appendChild(opt);
+    } else {
+      APP.probes.forEach((pr, idx) => {
+        const key = pr.traceKey || pr.nodeName;
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `${pr.label || key} (${pr.kind || 'V'})`;
+        probeSel.appendChild(opt);
+      });
+    }
+
+    compSel.innerHTML = '';
+    const optComps = APP.components.filter(c => OPTIMIZABLE_PARAM_SPECS[c.type]);
+    if (optComps.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Sin componentes parametrizables (R, C, L, V, I)';
+      compSel.appendChild(opt);
+      propSel.innerHTML = '';
+    } else {
+      optComps.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        const valPreview = c.props?.value ?? c.props?.dc ?? c.props?.sinAmp ?? '';
+        opt.textContent = `${c.name} (${c.type}${valPreview ? ' = ' + valPreview : ''})`;
+        compSel.appendChild(opt);
+      });
+      if (APP.selectedId && optComps.some(c => c.id === APP.selectedId)) {
+        compSel.value = APP.selectedId;
+      }
+      refreshPropOptions();
+    }
+
+    const simType = document.getElementById('simAnalysisType').value;
+    simModeInfo.textContent = `Simulación activa: .${simType}`;
+    if (simType === 'AC') {
+      metricSel.value = 'ac_db';
+    } else if (metricSel.value === 'ac_db' || metricSel.value === 'ac_phase') {
+      metricSel.value = 'final';
+    }
+    syncMetricVisibility();
+
+    resultBox.classList.add('hidden');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  };
+
+  btnOpen.addEventListener('click', openModal);
+  btnClose?.addEventListener('click', () => {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  });
+
+  btnRun?.addEventListener('click', () => {
+    updateTopologyAndNetlist();
+    if (!Object.values(APP.nodeMap).includes('0')) {
+      showToast('Falta conectar referencia a Tierra (GND)', true);
+      return;
+    }
+    const probeIdx = parseInt(probeSel.value, 10);
+    const probe = Number.isInteger(probeIdx) ? APP.probes[probeIdx] : null;
+    if (!probe) {
+      showToast('Selecciona una sonda válida en el esquema', true);
+      return;
+    }
+    const comp = APP.components.find(c => c.id === compSel.value);
+    if (!comp) {
+      showToast('Selecciona un componente válido para optimizar', true);
+      return;
+    }
+
+    const propKey = propSel.value || 'value';
+    const specs = OPTIMIZABLE_PARAM_SPECS[comp.type] || [];
+    const activeSpec = specs.find(s => s.prop === propKey) || specs[0];
+    const minVal = parseSpiceValue(minInput.value);
+    const maxVal = parseSpiceValue(maxInput.value);
+    const targetValue = parseSpiceValue(targetInput.value);
+    const metric = metricSel.value || 'final';
+    const acFreqHz = parseSpiceValue(acFreqInput.value || '1k');
+
+    if (!Number.isFinite(targetValue)) {
+      showToast('Introduce un valor objetivo numérico válido', true);
+      return;
+    }
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal >= maxVal) {
+      showToast('El límite mínimo debe ser estrictamente menor que el máximo', true);
+      return;
+    }
+
+    const traceKey = probe.traceKey || probe.nodeName;
+    const simConfig = {
+      simType: document.getElementById('simAnalysisType').value,
+      ambientTempC: getAmbientTempC(),
+      tranStop: document.getElementById('tranStop').value,
+      tranStep: document.getElementById('tranStep').value,
+      tranMethod: document.getElementById('tranMethod').value,
+      acStart: document.getElementById('acStart').value,
+      acStop: document.getElementById('acStop').value,
+      acPoints: document.getElementById('acPoints').value,
+      dcSource: document.getElementById('dcSource').value,
+      dcStart: document.getElementById('dcStart').value,
+      dcStop: document.getElementById('dcStop').value,
+      dcStep: document.getElementById('dcStep').value
+    };
+
+    const origPropVal = comp.props[propKey];
+    let result;
+    try {
+      result = optimizeComponentValue({
+        evaluateVal: candidateVal => {
+          comp.props[propKey] = formatSpiceCompact(candidateVal);
+          const circuit = buildCircuitElementsFromSchematic();
+          const { simResult } = runCircuitAnalysis(circuit, simConfig);
+          return extractProbeMetric(simResult, traceKey, metric, acFreqHz);
+        },
+        targetValue,
+        minVal,
+        maxVal,
+        maxEvals: 42,
+        useCommercialSeries: Boolean(activeSpec?.commercial)
+      });
+    } catch (err) {
+      showToast(`Error en optimización: ${err.message}`, true);
+      return;
+    } finally {
+      comp.props[propKey] = origPropVal;
+    }
+
+    lastOptimization = { compId: comp.id, propKey, result, activeSpec, probe, metric };
+    const unit = activeSpec?.unit || '';
+
+    resultBox.classList.remove('hidden');
+    statusBanner.textContent = result.statusMessage;
+    statusBanner.className = result.reachable
+      ? 'text-xs px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+      : 'text-xs px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-200';
+
+    exactValEl.textContent = `${comp.name}.${propKey} = ${formatSI(result.exactVal, unit, 4)}`;
+    exactProbeEl.textContent = `${probe.label || traceKey}: ${formatMetricReading(result.probeVal, probe, metric)} (error ${result.relErrorPct.toFixed(2)}%)`;
+
+    commCards.innerHTML = '';
+    if (result.commercial) {
+      commSection.classList.remove('hidden');
+      ['E12', 'E24', 'E96'].forEach(series => {
+        const entry = result.commercial[series];
+        if (!entry) return;
+        const card = document.createElement('div');
+        card.className = 'p-2.5 rounded-lg bg-lab-bg border border-lab-border flex flex-col justify-between gap-2';
+        card.innerHTML = `
+          <div>
+            <div class="text-[10px] font-bold text-cyan-300 uppercase">${series}</div>
+            <div class="text-sm font-mono font-bold text-white mt-0.5">${formatSI(entry.value, unit, 3)}</div>
+            <div class="text-[11px] font-mono text-slate-400 mt-0.5">${formatMetricReading(entry.probeVal, probe, metric)}</div>
+            <div class="text-[10px] font-mono ${entry.relErrorPct <= 2 ? 'text-emerald-400' : 'text-amber-400'}">Δ ${entry.relErrorPct.toFixed(2)}%</div>
+          </div>
+          <button data-opt-series="${series}" class="w-full py-1 rounded bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/50 text-cyan-200 text-[11px] font-medium transition">
+            Aplicar ${series}
+          </button>
+        `;
+        card.querySelector('button')?.addEventListener('click', () => {
+          applyOptimizedValue(comp.id, propKey, entry.value);
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+        });
+        commCards.appendChild(card);
+      });
+    } else {
+      commSection.classList.add('hidden');
+    }
+  });
+
+  btnApplyExact?.addEventListener('click', () => {
+    if (!lastOptimization) return;
+    applyOptimizedValue(lastOptimization.compId, lastOptimization.propKey, lastOptimization.result.exactVal);
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  });
+}
+
+setupOptimizerModal();
 
 window.addEventListener('hashchange', loadFromCurrentUrlLocation);
 window.addEventListener('resize', resizeCanvases);

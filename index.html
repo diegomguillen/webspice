@@ -131,6 +131,10 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/><circle cx="12" cy="12" r="9"/></svg>
         <span class="hidden lg:inline">Crear Componente</span>
       </button>
+      <button id="btnOpenOptimizer" title="Optimizar un componente (Goal-Seek) para alcanzar un objetivo en una sonda" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-violet-500/40 text-violet-300 text-xs flex items-center gap-1 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/></svg>
+        <span class="hidden lg:inline">Optimizar</span>
+      </button>
       <button id="btnShareAltium" title="Generar enlace directo (URL) del circuito y simulación para Altium" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-amber-500/40 text-amber-300 text-xs flex items-center gap-1 transition">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <span class="hidden lg:inline">Enlace Altium</span>
@@ -883,25 +887,120 @@
     </div>
   </div>
 
+<!-- MODAL OPTIMIZADOR GOAL-SEEK -->
+<div id="optimizerModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+  <div class="bg-lab-panel border border-lab-border rounded-xl max-w-2xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between border-b border-lab-border pb-3">
+      <div>
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-violet-400"></span>
+          Optimizador de Parámetros (Goal-Seek)
+        </h3>
+        <p class="text-[11px] text-slate-400 mt-0.5">Busca el valor exacto y sus equivalentes comerciales (E12 / E24 / E96) para cumplir el objetivo de una sonda.</p>
+      </div>
+      <button id="btnCloseOptimizer" class="text-slate-400 hover:text-white text-lg leading-none px-1">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Sonda objetivo</span>
+        <select id="optProbeSelect" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-violet-400"></select>
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Métrica a evaluar</span>
+        <select id="optMetricSelect" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-violet-400">
+          <option value="final">Valor final / DC (.OP)</option>
+          <option value="max">Valor máximo (Max)</option>
+          <option value="min">Valor mínimo (Min)</option>
+          <option value="vpp">Rizado pico a pico (Vpp)</option>
+          <option value="avg">Valor medio (Avg)</option>
+          <option value="rms">Valor eficaz (RMS)</option>
+          <option value="ac_db">Magnitud .AC (dB)</option>
+          <option value="ac_phase">Fase .AC (°)</option>
+        </select>
+      </label>
+
+      <label id="optAcFreqGroup" class="block space-y-1 hidden">
+        <span class="text-[11px] text-slate-400 font-medium">Frecuencia objetivo .AC (Hz)</span>
+        <input id="optAcFreqInput" type="text" value="1k" placeholder="Ej: 1k, 159.15" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 font-mono focus:outline-none focus:border-violet-400">
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Valor objetivo deseado</span>
+        <input id="optTargetInput" type="text" value="3.3" placeholder="Ej: 3.3, 10m, -3.01" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 font-mono focus:outline-none focus:border-violet-400">
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Componente a ajustar</span>
+        <select id="optCompSelect" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-violet-400"></select>
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Parámetro a variar</span>
+        <select id="optPropSelect" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-violet-400"></select>
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Límite mínimo</span>
+        <input id="optMinInput" type="text" value="10" placeholder="Ej: 10, 1n" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 font-mono focus:outline-none focus:border-violet-400">
+      </label>
+
+      <label class="block space-y-1">
+        <span class="text-[11px] text-slate-400 font-medium">Límite máximo</span>
+        <input id="optMaxInput" type="text" value="1Meg" placeholder="Ej: 1Meg, 10m" class="w-full bg-lab-bg border border-lab-border rounded-lg px-2.5 py-1.5 text-slate-200 font-mono focus:outline-none focus:border-violet-400">
+      </label>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-lab-border">
+      <span id="optSimModeInfo" class="text-[11px] text-slate-400 font-mono">Simulación activa: .OP</span>
+      <button id="btnRunOptimize" class="px-4 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-xs transition flex items-center gap-1.5 shadow-lg shadow-violet-500/20">
+        <span>Calcular Óptimo</span>
+      </button>
+    </div>
+
+    <div id="optResultBox" class="hidden space-y-3 pt-2 border-t border-lab-border">
+      <div id="optStatusBanner" class="text-xs px-3 py-2 rounded-lg border"></div>
+
+      <div class="p-3 rounded-lg bg-lab-bg border border-violet-500/30 flex flex-wrap items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <div class="text-[10px] uppercase tracking-wider text-violet-300 font-semibold">Valor Matemático Exacto</div>
+          <div id="optExactVal" class="text-base font-mono font-bold text-white">—</div>
+          <div id="optExactProbe" class="text-[11px] text-slate-400 font-mono">Sonda: —</div>
+        </div>
+        <button id="btnApplyOptExact" class="px-3 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/50 text-violet-200 text-xs font-semibold transition">
+          Aplicar exacto
+        </button>
+      </div>
+
+      <div id="optCommercialSection" class="space-y-2 hidden">
+        <div class="text-[11px] font-semibold text-slate-300">Valores Comerciales Más Cercanos (simulados)</div>
+        <div id="optCommercialCards" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261215k",
-    "./js/state.js": "./js/state.js?v=20261215k",
-    "./js/components.js": "./js/components.js?v=20261215k",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215k",
-    "./js/solver.js": "./js/solver.js?v=20261215k",
-    "./js/topology.js": "./js/topology.js?v=20261215k",
-    "./js/schematic.js": "./js/schematic.js?v=20261215k",
-    "./js/scope.js": "./js/scope.js?v=20261215k",
-    "./js/presets.js": "./js/presets.js?v=20261215k",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215k",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261215k",
-    "./js/share-link.js": "./js/share-link.js?v=20261215k",
-    "./js/main.js": "./js/main.js?v=20261215k"
+    "./js/utils.js": "./js/utils.js?v=20261215l",
+    "./js/state.js": "./js/state.js?v=20261215l",
+    "./js/components.js": "./js/components.js?v=20261215l",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215l",
+    "./js/solver.js": "./js/solver.js?v=20261215l",
+    "./js/topology.js": "./js/topology.js?v=20261215l",
+    "./js/schematic.js": "./js/schematic.js?v=20261215l",
+    "./js/scope.js": "./js/scope.js?v=20261215l",
+    "./js/presets.js": "./js/presets.js?v=20261215l",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215l",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215l",
+    "./js/share-link.js": "./js/share-link.js?v=20261215l",
+    "./js/optimizer.js": "./js/optimizer.js?v=20261215l",
+    "./js/main.js": "./js/main.js?v=20261215l"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261215k"></script>
+<script type="module" src="./js/main.js?v=20261215l"></script>
 </body>
 </html>
