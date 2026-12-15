@@ -4,7 +4,15 @@
 
 import { parseSpiceValue } from './utils.js';
 import { APP, getAmbientTempC, getThermalVoltage } from './state.js';
-import { DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS } from './components.js';
+import {
+  DEFAULT_RTH_JA,
+  PACKAGE_THERMAL_PRESETS,
+  evalNtcResistance,
+  evalPtcResistance,
+  computePptcColdResistance,
+  computePptcDeratingFactor,
+  computePptcTauTh
+} from './components.js';
 
 export function solveLinearSystem(A, b) {
   const n = b.length;
@@ -317,6 +325,75 @@ function evalOpamp5Stage(el, vP, vM, vSupP, vSupM, dt, isDC) {
 const softMin = (a, b, k = 0.04) => 0.5 * (a + b - Math.sqrt((a - b) * (a - b) + k * k));
 const softMax = (a, b, k = 0.015) => 0.5 * (a + b + Math.sqrt((a - b) * (a - b) + k * k));
 
+export function evalThermalPassiveResistance(el, ambientTempC = 27, isDC = true) {
+  const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
+  if (el.type === 'NTC') {
+    const tEff = (!isDC && (el.tauTh || 0) > 0 && Number.isFinite(el.tJunction)) ? el.tJunction : tAmb;
+    return evalNtcResistance(el, tEff);
+  }
+  if (el.type === 'PTC') {
+    const tEff = (!isDC && (el.tauTh || 0) > 0 && Number.isFinite(el.tJunction)) ? el.tJunction : tAmb;
+    return evalPtcResistance(el, tEff);
+  }
+  if (el.type === 'PPTC') {
+    if (isDC) return computePptcColdResistance(el);
+    return Math.max(1e-4, el.rEff || computePptcColdResistance(el));
+  }
+  return 1000;
+}
+
+export function updatePptcThermalStep(el, v, i, tAmb, dt) {
+  const rCold = computePptcColdResistance(el);
+  const tTrip = Math.max(tAmb + 10, el.tTrip || 125);
+  const kDerate = computePptcDeratingFactor(el, tAmb);
+  const ih = Math.max(1e-3, el.ih || 0.75);
+  const it = Math.max(ih * 1.05, el.it || ih * 2);
+  const iTrigEff = 0.5 * (ih + it) * kDerate;
+  const pExp = Math.max(1.2, Math.min(4.0, el.pExp || 2.0));
+  const tauTh = computePptcTauTh(el);
+  const pd23 = Math.max(0.05, el.pd || 1.5);
+  const tNomSpan = Math.max(10, tTrip - 23);
+  const pdEff = Math.max(0.02, pd23 * Math.max(0.1, (tTrip - tAmb) / tNomSpan));
+
+  const pNow = Math.abs(v * i);
+  const uHeat = el.tripped
+    ? Math.min(1.35, pNow / pdEff)
+    : Math.min(200, Math.pow(Math.abs(i) / Math.max(1e-4, iTrigEff), pExp));
+
+  const tauStep = el.tripped ? Math.max(0.05, tauTh * 0.45) : tauTh;
+  const decay = Math.exp(-dt / Math.max(1e-6, tauStep));
+  el.theta = uHeat + ((el.theta || 0) - uHeat) * decay;
+
+  if (!el.tripped && el.theta >= 1.0) {
+    el.tripped = true;
+    el.theta = Math.max(el.theta, 1.02);
+  } else if (el.tripped && el.theta <= 0.65) {
+    el.tripped = false;
+  }
+
+  const rTripMin = Math.max(2.0, 15 * Math.max(rCold, el.r1Max || rCold));
+  const rTripMax = Math.max(rTripMin * 5, ((el.vMax || 33) * (el.vMax || 33)) / pdEff * 4);
+  if (el.tripped) {
+    const rFromPd = (v * v) / pdEff;
+    const rTarget = Math.min(rTripMax, Math.max(rTripMin, rFromPd));
+    const tauOpen = Math.max(dt * 1.5, Math.min(0.02, tauTh * 0.05));
+    const openAlpha = 1 - Math.exp(-dt / tauOpen);
+    el.rEff = (el.rEff || rCold) + (rTarget - (el.rEff || rCold)) * openAlpha;
+  } else {
+    const preBoost = 1 + 0.35 * Math.max(0, Math.min(1, el.theta));
+    const rTarget = rCold * preBoost;
+    const tauReset = Math.max(dt * 2, Math.min(0.05, tauTh * 0.1));
+    const resetAlpha = 1 - Math.exp(-dt / tauReset);
+    el.rEff = (el.rEff || rCold) + (rTarget - (el.rEff || rCold)) * resetAlpha;
+  }
+
+  const thetaVis = el.tripped
+    ? Math.max(0.85, Math.min(1.06, el.theta))
+    : Math.max(0, Math.min(1.0, el.theta));
+  el.tJunction = tAmb + thetaVis * (tTrip - tAmb);
+  return el.tJunction;
+}
+
 export function evalVregTarget(el, vIn, vGnd, vOut, iOut, ambientTempC = 27, isDC = true) {
   const vInGnd = vIn - vGnd;
   const tAmb = ambientTempC !== null ? ambientTempC : 27;
@@ -368,12 +445,15 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
   const byComp = {};
-  const addMetric = (compName, compType, current, power, elObj = null) => {
+  const addMetric = (compName, compType, current, power, elObj = null, customTemp = null) => {
     const base = elObj?.subcktOwner || compName;
-    if (!byComp[base]) byComp[base] = { i: 0, p: 0, type: compType, rthJa: null, tauTh: null };
+    if (!byComp[base]) byComp[base] = { i: 0, p: 0, type: compType, rthJa: null, tauTh: null, customTemp: null };
     byComp[base].p += Math.abs(power);
     if (byComp[base].i === 0 || Math.abs(current) > Math.abs(byComp[base].i)) {
       byComp[base].i = current;
+    }
+    if (customTemp !== null && Number.isFinite(customTemp)) {
+      byComp[base].customTemp = customTemp;
     }
     if (elObj) {
       if (Number.isFinite(elObj.rthJa)) byComp[base].rthJa = elObj.rthJa;
@@ -387,6 +467,17 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       const v = vN(el.n1) - vN(el.n2);
       const i = v / el.val;
       addMetric(el.name, 'R', i, v * i, el);
+    } else if (el.type === 'NTC' || el.type === 'PTC') {
+      const v = vN(el.n1) - vN(el.n2);
+      const rEff = evalThermalPassiveResistance(el, tAmb, isDC);
+      const i = v / rEff;
+      addMetric(el.name, el.type, i, Math.abs(v * i), el);
+    } else if (el.type === 'PPTC') {
+      const v = vN(el.n1) - vN(el.n2);
+      const rCur = evalThermalPassiveResistance(el, tAmb, isDC);
+      const i = v / rCur;
+      const tPptc = (!isDC && dt > 0) ? updatePptcThermalStep(el, v, i, tAmb, dt) : tAmb;
+      addMetric(el.name, 'PPTC', i, Math.abs(v * i), el, tPptc);
     } else if (el.type === 'C') {
       const i = isDC ? 0 : (el.iCur !== undefined ? el.iCur : el.iPrev || 0);
       const pDiss = i * i * (el.esr || 0);
@@ -498,8 +589,8 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       : (Number.isFinite(propTau) && propTau >= 0 ? propTau : 0);
 
     const tSteady = tAmb + m.p * rth;
-    let tFinal = tSteady;
-    if (thermalState && tau > 0) {
+    let tFinal = m.customTemp !== null ? m.customTemp : tSteady;
+    if (m.customTemp === null && thermalState && tau > 0) {
       if (dt > 0) {
         const prevT = thermalState[cName] !== undefined ? thermalState[cName] : tSteady;
         tFinal = (prevT + (dt / tau) * tSteady) / (1 + dt / tau);
@@ -588,6 +679,9 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
     for (const el of elements) {
       if (el.type === 'R') {
         const rEff = (el.tc1 || el.tc2) ? el.val * Math.max(1e-4, 1 + (el.tc1 || 0) * tDiff + (el.tc2 || 0) * tDiff * tDiff) : el.val;
+        stampG(el.n1, el.n2, 1 / rEff);
+      } else if (el.type === 'NTC' || el.type === 'PTC' || el.type === 'PPTC') {
+        const rEff = evalThermalPassiveResistance(el, ambientTempC !== null ? ambientTempC : getAmbientTempC(), isDC);
         stampG(el.n1, el.n2, 1 / rEff);
       } else if (el.type === 'C') {
         if (!isDC && dt > 0) {
@@ -1043,6 +1137,17 @@ export function runCircuitAnalysis(circuit, config) {
   const useUic = Boolean(config.uic || circuit.uic) && simType === 'TRAN';
   const icMap = circuit.icMap || {};
 
+  for (const el of circuit.elements) {
+    if (el.type === 'NTC' || el.type === 'PTC') {
+      el.tJunction = ambientTempC;
+    } else if (el.type === 'PPTC') {
+      el.tJunction = ambientTempC;
+      el.theta = 0;
+      el.tripped = false;
+      el.rEff = computePptcColdResistance(el);
+    }
+  }
+
   let opSol;
   let nonConvergedCount = 0;
 
@@ -1129,9 +1234,15 @@ export function runCircuitAnalysis(circuit, config) {
     circuit.nodeNames.forEach(n => { traces[n] = []; });
     const thermalState = {};
     for (const el of circuit.elements) {
-      if (el.type === 'VREG') {
+      if (el.type === 'VREG' || el.type === 'NTC' || el.type === 'PTC') {
         el.tJunction = ambientTempC;
         if ((el.tauTh || 0) > 0) thermalState[el.name] = ambientTempC;
+      } else if (el.type === 'PPTC') {
+        el.tJunction = ambientTempC;
+        el.theta = 0;
+        el.tripped = false;
+        el.rEff = computePptcColdResistance(el);
+        thermalState[el.name] = ambientTempC;
       }
     }
 
@@ -1202,7 +1313,7 @@ export function runCircuitAnalysis(circuit, config) {
         traces[k].push(v);
       }
       for (const el of circuit.elements) {
-        if (el.type === 'VREG' && thermalState[el.name] !== undefined) {
+        if ((el.type === 'VREG' || el.type === 'NTC' || el.type === 'PTC') && thermalState[el.name] !== undefined) {
           el.tJunction = thermalState[el.name];
         }
       }
@@ -1245,6 +1356,9 @@ export function runCircuitAnalysis(circuit, config) {
       for (const el of circuit.elements) {
         if (el.type === 'R') {
           stampAC(el.n1, el.n2, 1 / el.val, 0);
+        } else if (el.type === 'NTC' || el.type === 'PTC' || el.type === 'PPTC') {
+          const rEff = evalThermalPassiveResistance(el, ambientTempC, true);
+          stampAC(el.n1, el.n2, 1 / rEff, 0);
         } else if (el.type === 'C') {
           const esr = el.esr || 0;
           if (esr > 0) {

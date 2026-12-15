@@ -4,6 +4,7 @@
 
 import { parseSpiceValue } from './utils.js';
 import { APP } from './state.js';
+import { buildThermalPassiveElement } from './components.js';
 
 export function analyzeSubcktPins(sub, globalModels = {}) {
   const EXPECTED_BY_TYPE = {
@@ -320,6 +321,27 @@ export function applyModelToComponent(comp, modelName) {
       const flag = String(p.TSHUTDOWN).trim().toLowerCase();
       comp.props.thermalShutdown = !['0', 'off', 'false', 'no'].includes(flag);
     }
+  } else if (comp.type === 'NTC') {
+    if (p.R25 !== undefined) comp.props.r25 = p.R25;
+    if (p.BETA !== undefined) comp.props.beta = p.BETA;
+  } else if (comp.type === 'PTC') {
+    if (p.R25 !== undefined) comp.props.r25 = p.R25;
+    if (p.TS !== undefined) comp.props.ts = p.TS;
+    if (p.KS !== undefined) comp.props.ks = p.KS;
+    if (p.RMAX !== undefined) comp.props.rMax = p.RMAX;
+  } else if (comp.type === 'PPTC') {
+    if (p.IH !== undefined) comp.props.ih = p.IH;
+    if (p.IT !== undefined) comp.props.it = p.IT;
+    if (p.VMAX !== undefined) comp.props.vMax = p.VMAX;
+    if (p.PD !== undefined) comp.props.pd = p.PD;
+    if (p.RMIN !== undefined) comp.props.rMin = p.RMIN;
+    if (p.R1MAX !== undefined) comp.props.r1Max = p.R1MAX;
+    if (p.RMODE !== undefined) comp.props.rMode = p.RMODE.toUpperCase();
+    if (p.ITEST !== undefined) comp.props.iTest = p.ITEST;
+    if (p.TTRIPTEST !== undefined) comp.props.tTripTest = p.TTRIPTEST;
+    if (p.PEXP !== undefined) comp.props.pExp = p.PEXP;
+    if (p.TTRIP !== undefined) comp.props.tTrip = p.TTRIP;
+    if (p.DERATE85 !== undefined) comp.props.derate85 = p.DERATE85;
   }
   if (p.RTHJA !== undefined) {
     comp.props.rthJa = p.RTHJA;
@@ -499,14 +521,28 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
   const pushPrimitive = (kind, name, tokens, raw, resolveNode, modMap) => {
     const prevCount = elements.length;
     if (kind === 'R') {
-      const tc1M = raw.match(/\bTC1\s*=\s*([^\s]+)/i);
-      const tc2M = raw.match(/\bTC2\s*=\s*([^\s]+)/i);
-      elements.push({
-        type: 'R', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
-        val: Math.max(1e-6, parseSpiceValue(tokens[3])),
-        tc1: tc1M ? parseSpiceValue(tc1M[1]) : 0,
-        tc2: tc2M ? parseSpiceValue(tc2M[1]) : 0
-      });
+      const mod = modMap[tokens[3]];
+      if (mod && ['NTC', 'PTC', 'PPTC'].includes(mod.type)) {
+        const rmMatch = raw.match(/\bRMODE\s*=\s*([^\s]+)/i);
+        const rthM = raw.match(/\bRTHJA\s*=\s*([^\s]+)/i);
+        const tauM = raw.match(/\bTAUTH\s*=\s*([^\s]+)/i);
+        const params = {
+          ...mod.params,
+          ...(rmMatch ? { RMODE: rmMatch[1] } : {}),
+          ...(rthM ? { RTHJA: rthM[1] } : {}),
+          ...(tauM ? { TAUTH: tauM[1] } : {})
+        };
+        elements.push(buildThermalPassiveElement(mod.type, name, resolveNode(tokens[1]), resolveNode(tokens[2]), params, parseSpiceValue));
+      } else {
+        const tc1M = raw.match(/\bTC1\s*=\s*([^\s]+)/i);
+        const tc2M = raw.match(/\bTC2\s*=\s*([^\s]+)/i);
+        elements.push({
+          type: 'R', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
+          val: Math.max(1e-6, parseSpiceValue(tokens[3])),
+          tc1: tc1M ? parseSpiceValue(tc1M[1]) : 0,
+          tc2: tc2M ? parseSpiceValue(tc2M[1]) : 0
+        });
+      }
     } else if (kind === 'C') {
       const icMatch = raw.match(/\bIC\s*=\s*([^\s]+)/i);
       const icVal = icMatch ? parseSpiceValue(icMatch[1]) : null;
@@ -543,12 +579,21 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         gain: parseSpiceValue(tokens[5])
       });
     } else if (kind === 'F') {
-      elements.push({
-        type: 'CCCS', name,
-        n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
-        senseName: tokens[3],
-        gain: parseSpiceValue(tokens[4])
-      });
+      const fMod = modMap[tokens[3]];
+      if (fMod?.type === 'PPTC') {
+        const rmMatch = raw.match(/\bRMODE\s*=\s*([^\s]+)/i);
+        elements.push(buildThermalPassiveElement('PPTC', name, resolveNode(tokens[1]), resolveNode(tokens[2]), {
+          ...fMod.params,
+          ...(rmMatch ? { RMODE: rmMatch[1] } : {})
+        }, parseSpiceValue));
+      } else {
+        elements.push({
+          type: 'CCCS', name,
+          n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
+          senseName: tokens[3],
+          gain: parseSpiceValue(tokens[4])
+        });
+      }
     } else if (kind === 'H') {
       elements.push({
         type: 'CCVS', name,

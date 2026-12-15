@@ -397,3 +397,244 @@ export function computeTransformerParams({
     externalLibText
   };
 }
+
+/**
+ * Ajusta un termistor NTC: R(T) = R25 * exp(BETA * (1/(T+273.15) - 1/298.15))
+ */
+export function fitNtcCurve(points, fallbackR25 = 10000, fallbackBeta = 3950) {
+  const valid = (points || []).filter(p => Number.isFinite(p.T) && Number.isFinite(p.R) && p.R > 0 && p.T > -200);
+  if (valid.length === 0) return null;
+  if (valid.length === 1) {
+    const p = valid[0];
+    const x = 1 / (p.T + 273.15) - 1 / 298.15;
+    const r25 = p.R / Math.exp(fallbackBeta * x);
+    return { R25: r25, BETA: fallbackBeta, rmsErrPct: 0 };
+  }
+
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const p of valid) {
+    const x = 1 / (p.T + 273.15) - 1 / 298.15;
+    const y = Math.log(p.R);
+    sx += x; sy += y; sxx += x * x; sxy += x * y;
+  }
+  const n = valid.length;
+  const denom = n * sxx - sx * sx;
+  let beta = Math.abs(denom) > 1e-18 ? (n * sxy - sx * sy) / denom : fallbackBeta;
+  beta = Math.max(100, Math.min(12000, beta));
+  const lnR25 = (sy - beta * sx) / n;
+  const r25 = Math.max(1e-3, Math.min(1e9, Math.exp(lnR25)));
+
+  let sqPct = 0;
+  for (const p of valid) {
+    const x = 1 / (p.T + 273.15) - 1 / 298.15;
+    const rPred = r25 * Math.exp(beta * x);
+    const err = (rPred - p.R) / p.R;
+    sqPct += err * err;
+  }
+  return {
+    R25: r25,
+    BETA: beta,
+    rmsErrPct: Math.sqrt(sqPct / n) * 100
+  };
+}
+
+/**
+ * Ajusta un termistor PTC cerámico mediante sigmoide en ln(R):
+ * ln R(T) = ln(R25) + ln(Rmax/R25) / (1 + exp(-ks * (T - Ts)))
+ */
+export function fitPtcCurve(points) {
+  const valid = (points || [])
+    .filter(p => Number.isFinite(p.T) && Number.isFinite(p.R) && p.R > 0)
+    .sort((a, b) => a.T - b.T);
+  if (valid.length < 2) return null;
+
+  const rMinObs = Math.min(...valid.map(p => p.R));
+  const rMaxObs = Math.max(...valid.map(p => p.R));
+  let r25 = rMinObs;
+  let rMax = Math.max(r25 * 2.5, rMaxObs);
+  const tMin = valid[0].T;
+  const tMax = valid[valid.length - 1].T;
+  let ts = 0.5 * (tMin + tMax);
+  const lnMid = 0.5 * (Math.log(r25) + Math.log(rMax));
+  for (let i = 0; i < valid.length - 1; i++) {
+    const y0 = Math.log(valid[i].R);
+    const y1 = Math.log(valid[i + 1].R);
+    if ((y0 <= lnMid && y1 >= lnMid) || (y0 >= lnMid && y1 <= lnMid)) {
+      const f = Math.abs(y1 - y0) > 1e-9 ? (lnMid - y0) / (y1 - y0) : 0.5;
+      ts = valid[i].T + f * (valid[i + 1].T - valid[i].T);
+      break;
+    }
+  }
+  let ks = 0.18;
+
+  const evalLoss = (tr25, trMax, tts, tks) => {
+    const ln0 = Math.log(tr25);
+    const span = Math.log(trMax / tr25);
+    let loss = 0;
+    for (const p of valid) {
+      const sig = 1 / (1 + Math.exp(Math.max(-40, Math.min(40, -tks * (p.T - tts)))));
+      const d = (ln0 + sig * span) - Math.log(p.R);
+      loss += d * d;
+    }
+    return loss;
+  };
+
+  let bestLoss = evalLoss(r25, rMax, ts, ks);
+  let stepTs = Math.max(2, (tMax - tMin) * 0.15);
+  let stepKs = 0.08;
+  let stepLogR = 0.35;
+  for (let iter = 0; iter < 30; iter++) {
+    for (const dTs of [-stepTs, 0, stepTs]) {
+      const cand = ts + dTs;
+      const l = evalLoss(r25, rMax, cand, ks);
+      if (l < bestLoss) { bestLoss = l; ts = cand; }
+    }
+    for (const dKs of [-stepKs, 0, stepKs]) {
+      const cand = Math.max(0.02, Math.min(1.5, ks + dKs));
+      const l = evalLoss(r25, rMax, ts, cand);
+      if (l < bestLoss) { bestLoss = l; ks = cand; }
+    }
+    for (const dR of [-stepLogR, 0, stepLogR]) {
+      const cand = Math.max(1e-3, r25 * Math.exp(dR));
+      if (cand * 1.5 < rMax) {
+        const l = evalLoss(cand, rMax, ts, ks);
+        if (l < bestLoss) { bestLoss = l; r25 = cand; }
+      }
+    }
+    for (const dM of [-stepLogR, 0, stepLogR]) {
+      const cand = Math.min(1e9, Math.max(r25 * 2, rMax * Math.exp(dM)));
+      const l = evalLoss(r25, cand, ts, ks);
+      if (l < bestLoss) { bestLoss = l; rMax = cand; }
+    }
+    stepTs *= 0.82; stepKs *= 0.82; stepLogR *= 0.82;
+  }
+
+  let sqPct = 0;
+  const ln0 = Math.log(r25), span = Math.log(rMax / r25);
+  for (const p of valid) {
+    const sig = 1 / (1 + Math.exp(Math.max(-40, Math.min(40, -ks * (p.T - ts)))));
+    const rPred = Math.exp(ln0 + sig * span);
+    const err = (rPred - p.R) / p.R;
+    sqPct += err * err;
+  }
+
+  return {
+    R25: r25,
+    TS: ts,
+    KS: ks,
+    RMAX: rMax,
+    rmsErrPct: Math.sqrt(sqPct / valid.length) * 100
+  };
+}
+
+/**
+ * Ajusta curva Log-Log Time-to-Trip vs Fault Current de un fusible PPTC:
+ * t_trip(I) = tauTh * ln( (I/Itrig)^p / ((I/Itrig)^p - 1) )
+ */
+export function fitPptcTimeCurrentCurve(points, { ih = 0.75, it = 1.5 } = {}) {
+  const iTrig = Math.max(1e-3, 0.5 * ((Number(ih) || 0.75) + (Number(it) || 1.5)));
+  const valid = (points || []).filter(p => Number.isFinite(p.I) && Number.isFinite(p.t) && p.t > 0 && p.I > iTrig * 1.02);
+  if (valid.length === 0) return null;
+
+  let best = null;
+  for (let pExp = 1.3; pExp <= 3.801; pExp += 0.025) {
+    let sumLogTau = 0;
+    const gLogs = [];
+    for (const pt of valid) {
+      const ratio = Math.pow(pt.I / iTrig, pExp);
+      const g = Math.log(ratio / (ratio - 1));
+      gLogs.push(g);
+      sumLogTau += Math.log(pt.t) - Math.log(Math.max(1e-9, g));
+    }
+    const tauTh = Math.max(1e-3, Math.min(500, Math.exp(sumLogTau / valid.length)));
+    let sse = 0;
+    for (let k = 0; k < valid.length; k++) {
+      const tPred = tauTh * gLogs[k];
+      const d = Math.log(tPred) - Math.log(valid[k].t);
+      sse += d * d;
+    }
+    if (!best || sse < best.sse) {
+      best = { pExp, tauTh, sse };
+    }
+  }
+
+  let sqPct = 0;
+  for (const pt of valid) {
+    const ratio = Math.pow(pt.I / iTrig, best.pExp);
+    const tPred = best.tauTh * Math.log(ratio / (ratio - 1));
+    const err = (tPred - pt.t) / pt.t;
+    sqPct += err * err;
+  }
+  const topPt = valid.reduce((a, b) => (b.I > a.I ? b : a), valid[0]);
+
+  return {
+    pExp: best.pExp,
+    tauTh: best.tauTh,
+    iTest: topPt.I,
+    tTripTest: topPt.t,
+    rmsErrPct: Math.sqrt(sqPct / valid.length) * 100
+  };
+}
+
+export function buildThermistorModelText({
+  name,
+  kind = 'NTC',
+  r25 = 10000,
+  beta = 3950,
+  ts = 80,
+  ks = 0.18,
+  rMax = 1e6,
+  rthJa = 150,
+  tauTh = 1.5,
+  externalLib = false
+}) {
+  const cleanName = sanitizeSpiceName(name, kind === 'NTC' ? 'NTC_CUSTOM' : 'PTC_CUSTOM');
+  if (!externalLib) {
+    if (kind === 'NTC') {
+      return `.MODEL ${cleanName} NTC(R25=${formatSpiceCompact(r25)} BETA=${Math.round(beta)} RTHJA=${formatSpiceCompact(rthJa)} TAUTH=${formatSpiceCompact(tauTh)})`;
+    }
+    return `.MODEL ${cleanName} PTC(R25=${formatSpiceCompact(r25)} TS=${Number(ts).toFixed(1)} KS=${Number(ks).toFixed(3)} RMAX=${formatSpiceCompact(rMax)} RTHJA=${formatSpiceCompact(rthJa)} TAUTH=${formatSpiceCompact(tauTh)})`;
+  }
+  const lines = [
+    `* WebSPICE Component Studio — ${kind} Thermistor Behavioral Model`,
+    `.SUBCKT ${cleanName} 1 2`
+  ];
+  if (kind === 'NTC') {
+    lines.push(`B_NTC 1 2 I=V(1,2)/(${formatSpiceCompact(r25)}*exp(${Math.round(beta)}*(1/(TEMP+273.15)-1/298.15)))`);
+  } else {
+    lines.push(`B_PTC 1 2 I=V(1,2)/exp(ln(${formatSpiceCompact(r25)})+ln(${formatSpiceCompact(rMax)}/${formatSpiceCompact(r25)})/(1+exp(-${Number(ks).toFixed(3)}*(TEMP-${Number(ts).toFixed(1)}))))`);
+  }
+  lines.push(`.ENDS ${cleanName}`);
+  return lines.join('\n');
+}
+
+export function buildPptcModelText({
+  name,
+  ih = 0.75,
+  it = 1.5,
+  vMax = 33,
+  pd = 1.5,
+  rMin = 0.18,
+  r1Max = 1.0,
+  iTest = 8.0,
+  tTripTest = 0.3,
+  pExp = 2.0,
+  tTrip = 125,
+  derate85 = 0.43,
+  rthJa = 68,
+  tauTh = null,
+  externalLib = false
+}) {
+  const cleanName = sanitizeSpiceName(name, 'PPTC_CUSTOM');
+  if (!externalLib) {
+    const tauPart = Number.isFinite(tauTh) && tauTh > 0 ? ` TAUTH=${formatSpiceCompact(tauTh)}` : '';
+    return `.MODEL ${cleanName} PPTC(IH=${formatSpiceCompact(ih)} IT=${formatSpiceCompact(it)} VMAX=${formatSpiceCompact(vMax)} PD=${formatSpiceCompact(pd)} RMIN=${formatSpiceCompact(rMin)} R1MAX=${formatSpiceCompact(r1Max)} ITEST=${formatSpiceCompact(iTest)} TTRIPTEST=${formatSpiceCompact(tTripTest)} PEXP=${Number(pExp).toFixed(2)} TTRIP=${Number(tTrip).toFixed(0)} DERATE85=${Number(derate85).toFixed(2)} RTHJA=${formatSpiceCompact(rthJa)}${tauPart})`;
+  }
+  const rCold = 0.5 * (Math.max(1e-4, rMin) + Math.max(rMin, r1Max));
+  return [
+    `* WebSPICE Component Studio — PPTC Resettable Fuse (IH=${ih}A, IT=${it}A, Vmax=${vMax}V, Pd=${pd}W)`,
+    `.SUBCKT ${cleanName} 1 2`,
+    `R_COLD 1 2 ${formatSpiceCompact(rCold)}`,
+    `.ENDS ${cleanName}`
+  ].join('\n');
+}

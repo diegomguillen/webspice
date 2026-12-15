@@ -7,8 +7,8 @@ import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
 import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
-import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from './topology.js';
-import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView, getSchematicNoteBounds } from './schematic.js';
+import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic, computeRubberBandWires } from './topology.js';
+import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView, getSchematicNoteBounds, getProbeBadgeBounds } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
@@ -1157,6 +1157,34 @@ function renderPropertyInspector() {
     });
     fieldsBox.appendChild(tsWrap);
     addField('Temp. Máxima Unión TJmax (°C)', 'tjMax');
+  } else if (comp.type === 'NTC') {
+    addModelSelector(['NTC']);
+    addField('Resistencia Nominal R25 (Ω @ 25°C)', 'r25');
+    addField('Coeficiente Térmico Beta B25/85 (K)', 'beta');
+  } else if (comp.type === 'PTC') {
+    addModelSelector(['PTC']);
+    addField('Resistencia Fría R25 (Ω @ 25°C)', 'r25');
+    addField('Temp. Conmutación / Curie Ts (°C)', 'ts');
+    addField('Pendiente Transición ks (1/°C)', 'ks');
+    addField('Resistencia Máxima Caliente Rmax (Ω)', 'rMax');
+  } else if (comp.type === 'PPTC') {
+    addModelSelector(['PPTC']);
+    addField('Tolerancia Resistencia en Frío', 'rMode', 'select', [
+      { val: 'NOM', label: 'Nominal: (Rmin + R1max) / 2' },
+      { val: 'RMIN', label: 'Mínima inicial (Rmin @ 23°C)' },
+      { val: 'R1MAX', label: 'Peor caso post-disparo (R1max @ 23°C)' }
+    ]);
+    addField('Corriente Mantenimiento IH (A @ 23°C)', 'ih');
+    addField('Corriente Disparo IT (A @ 23°C)', 'it');
+    addField('Tensión Máxima Vmax (V)', 'vMax');
+    addField('Potencia Disparado Pd (W)', 'pd');
+    addField('Resistencia Mínima Rmin (Ω)', 'rMin');
+    addField('Resistencia Máxima Post-Disparo R1max (Ω)', 'r1Max');
+    addField('Corriente Prueba Disparo Itest (A)', 'iTest');
+    addField('Tiempo Máx. Disparo t_trip (s)', 'tTripTest');
+    addField('Exponente Curva Tiempo-Corriente p', 'pExp');
+    addField('Derating Térmico a 85°C (fracción IH)', 'derate85');
+    addField('Temp. Disparo Polímero T_trip (°C)', 'tTrip');
   } else if (comp.type === 'SUBCKT') {
     const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
     if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);
@@ -1447,18 +1475,33 @@ schemCanvas.addEventListener('mousedown', e => {
   }
 
   let hitProbe = null;
+  let hitProbeMode = null;
   const probeTol = Math.max(10, 10 / APP.camera.zoom);
   for (let i = APP.probes.length - 1; i >= 0; i--) {
     const pr = APP.probes[i];
     const hitDot = Math.hypot(world.x - pr.x, world.y - pr.y) <= probeTol;
-    const badgeW = Math.max(46, ((pr.label || `V(${pr.nodeName})`).length * 6.5) + 14);
-    const hitBadge = world.x >= pr.x + 4 && world.x <= pr.x + 8 + badgeW && world.y >= pr.y - 24 && world.y <= pr.y - 4;
+    const b = getProbeBadgeBounds(pr);
+    const hitBadge = world.x >= b.x - 2 && world.x <= b.x + b.w + 2 && world.y >= b.y - 2 && world.y <= b.y + b.h + 2;
     if (hitDot || hitBadge) {
       hitProbe = pr;
+      hitProbeMode = hitDot ? 'anchor' : 'badge';
       break;
     }
   }
-  if (hitProbe) { selectEntity('probe', hitProbe.id); return; }
+  if (hitProbe) {
+    APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes, notes: APP.notes, scopeNotes: APP.scopeNotes });
+    APP.dragMoved = false;
+    APP.dragging = true;
+    APP.dragProbeMode = hitProbeMode;
+    if (hitProbeMode === 'badge') {
+      const b = getProbeBadgeBounds(hitProbe);
+      APP.dragOffset = { x: world.x - b.x, y: world.y - b.y };
+    } else {
+      APP.dragOffset = { x: world.x - hitProbe.x, y: world.y - hitProbe.y };
+    }
+    selectEntity('probe', hitProbe.id);
+    return;
+  }
 
   if (APP.showNotes !== false && Array.isArray(APP.notes)) {
     let hitNote = null;
@@ -1494,6 +1537,13 @@ schemCanvas.addEventListener('mousedown', e => {
     APP.dragMoved = false;
     APP.dragging = true;
     APP.dragOffset = { x: wx - hitComp.x, y: wy - hitComp.y };
+    APP.dragCompStart = {
+      x: hitComp.x,
+      y: hitComp.y,
+      pins: getComponentWorldPins(hitComp),
+      wires: APP.wires.map(w => ({ ...w })),
+      probes: APP.probes.map(p => ({ ...p }))
+    };
     selectEntity('comp', hitComp.id);
     return;
   }
@@ -1538,8 +1588,8 @@ schemCanvas.addEventListener('mousemove', e => {
     for (let i = APP.probes.length - 1; i >= 0; i--) {
       const pr = APP.probes[i];
       const hitDot = Math.hypot(world.x - pr.x, world.y - pr.y) <= tol + 4;
-      const badgeW = Math.max(46, ((pr.label || `V(${pr.nodeName})`).length * 6.5) + 12);
-      const hitBadge = world.x >= pr.x + 4 && world.x <= pr.x + 6 + badgeW && world.y >= pr.y - 24 && world.y <= pr.y - 4;
+      const b = getProbeBadgeBounds(pr);
+      const hitBadge = world.x >= b.x - 2 && world.x <= b.x + b.w + 2 && world.y >= b.y - 2 && world.y <= b.y + b.h + 2;
       if (hitDot || hitBadge) {
         foundProbe = pr;
         break;
@@ -1605,7 +1655,35 @@ schemCanvas.addEventListener('mousemove', e => {
     }
   }
 
-  if (APP.dragging && APP.selectedType === 'note' && APP.selectedId) {
+  if (APP.dragging && APP.selectedType === 'probe' && APP.selectedId) {
+    const pr = APP.probes.find(p => p.id === APP.selectedId);
+    if (pr) {
+      if (APP.dragProbeMode === 'badge') {
+        const dx = Math.round((world.x - APP.dragOffset.x - pr.x) / 5) * 5;
+        const dy = Math.round((world.y - APP.dragOffset.y - pr.y) / 5) * 5;
+        if (dx !== (pr.labelDx ?? 6) || dy !== (pr.labelDy ?? -22)) {
+          APP.dragMoved = true;
+          pr.labelDx = dx;
+          pr.labelDy = dy;
+          renderSchematic();
+        }
+      } else {
+        const snapStep = (!pr.kind || pr.kind === 'V') ? 10 : 5;
+        const nx = Math.round((world.x - APP.dragOffset.x) / snapStep) * snapStep;
+        const ny = Math.round((world.y - APP.dragOffset.y) / snapStep) * snapStep;
+        if (nx !== pr.x || ny !== pr.y) {
+          APP.dragMoved = true;
+          pr.x = nx;
+          pr.y = ny;
+          if (!pr.kind || pr.kind === 'V') {
+            updateTopologyAndNetlist();
+            updateChannelChips();
+          }
+          renderSchematic();
+        }
+      }
+    }
+  } else if (APP.dragging && APP.selectedType === 'note' && APP.selectedId) {
     const note = APP.notes.find(n => n.id === APP.selectedId);
     if (note) {
       const nx = wx - APP.dragOffset.x;
@@ -1626,6 +1704,30 @@ schemCanvas.addEventListener('mousemove', e => {
         APP.dragMoved = true;
         comp.x = nx;
         comp.y = ny;
+        if (APP.dragCompStart) {
+          const dx = nx - APP.dragCompStart.x;
+          const dy = ny - APP.dragCompStart.y;
+          APP.wires = computeRubberBandWires({
+            compId: comp.id,
+            startPins: APP.dragCompStart.pins,
+            startWires: APP.dragCompStart.wires,
+            components: APP.components,
+            probes: APP.dragCompStart.probes,
+            dx,
+            dy
+          });
+          const startPinKeys = new Set(APP.dragCompStart.pins.map(p => pointKey(p.x, p.y)));
+          for (let pi = 0; pi < APP.probes.length; pi++) {
+            const sp = APP.dragCompStart.probes[pi];
+            if (!sp || APP.probes[pi].id !== sp.id) continue;
+            const isCompProbe = sp.compName === comp.name && sp.kind && sp.kind !== 'V';
+            const isPinVoltageProbe = (!sp.kind || sp.kind === 'V') && startPinKeys.has(pointKey(sp.x, sp.y));
+            if (isCompProbe || isPinVoltageProbe) {
+              APP.probes[pi].x = sp.x + dx;
+              APP.probes[pi].y = sp.y + dy;
+            }
+          }
+        }
         updateTopologyAndNetlist();
         renderSchematic();
       }
@@ -1650,14 +1752,18 @@ schemCanvas.addEventListener('mouseleave', () => {
 
 window.addEventListener('mouseup', () => {
   if (APP.dragging) {
+    const movedProbe = APP.dragMoved && APP.selectedType === 'probe';
     APP.dragging = false;
     if (APP.dragMoved && APP.dragSnapshot) {
       APP.history.push(APP.dragSnapshot);
       if (APP.history.length > 40) APP.history.shift();
     }
     APP.dragSnapshot = null;
+    APP.dragCompStart = null;
+    APP.dragProbeMode = null;
     APP.dragMoved = false;
     renderPropertyInspector();
+    if (movedProbe) renderOscilloscope();
   }
   APP.panning = false;
 });
@@ -2242,6 +2348,58 @@ function makeTinaCompatibleNetlist(text) {
     } else {
       rewritten.push(...subLines);
     }
+    out = rewritten.join('\n');
+  }
+
+  // Traducir modelos propietarios NTC / PTC / PPTC a .SUBCKT compatibles con LTspice / TINA
+  const thermComps = APP.components.filter(c => ['NTC', 'PTC', 'PPTC'].includes(c.type));
+  if (thermComps.length > 0) {
+    const thermModels = {};
+    thermComps.forEach(c => {
+      const fb = c.type === 'NTC' ? 'NTC_10K_3950' : (c.type === 'PTC' ? 'PTC_1K_80C' : '0ZCF0075FF2C');
+      const mName = renameMap[c.props?.model || fb] || (c.props?.model || fb);
+      thermModels[`${c.type}::${mName}`] = { type: c.type, mName, props: c.props || {} };
+    });
+    const mNameSet = new Set(Object.values(thermModels).map(v => v.mName.toLowerCase()));
+    const outLines = out.split(/\r?\n/).filter(l => {
+      const mm = l.match(/^\s*\.MODEL\s+([^\s(]+)\s+(?:NTC|PTC|PPTC)\b/i);
+      return !(mm && mNameSet.has(mm[1].toLowerCase()));
+    });
+    const rewritten = outLines.map(l => {
+      const rm = l.match(/^\s*(R[^\s]+)\s+([^\s]+)\s+([^\s]+)\s+([^\s;]+)(?:\s+RMODE=[^\s]+)?/i);
+      if (rm && mNameSet.has(rm[4].toLowerCase())) {
+        return `X${rm[1]} ${rm[2]} ${rm[3]} ${rm[4]}_SPICE`;
+      }
+      return l;
+    });
+    const subLines = ['', '* Subcircuitos equivalentes NTC / PTC / PPTC para LTspice / TINA'];
+    for (const info of Object.values(thermModels)) {
+      const p = info.props;
+      subLines.push(`.SUBCKT ${info.mName}_SPICE 1 2`);
+      if (info.type === 'NTC') {
+        const r25 = Math.max(1e-3, parseSpiceValue(p.r25 || '10k') || 10000);
+        const beta = parseSpiceValue(p.beta || '3950') || 3950;
+        subLines.push(`B_NTC 1 2 I=V(1,2)/(${r25}*exp(${beta}*(1/(TEMP+273.15)-1/298.15)))`);
+      } else if (info.type === 'PTC') {
+        const r25 = Math.max(1e-3, parseSpiceValue(p.r25 || '1k') || 1000);
+        const rMax = Math.max(r25 * 2, parseSpiceValue(p.rMax || '1Meg') || 1e6);
+        const ts = parseFloat(p.ts || '80') || 80;
+        const ks = parseFloat(p.ks || '0.18') || 0.18;
+        subLines.push(`B_PTC 1 2 I=V(1,2)/exp(ln(${r25})+ln(${rMax}/${r25})/(1+exp(-${ks}*(TEMP-${ts}))))`);
+      } else {
+        const rMin = Math.max(1e-4, parseSpiceValue(p.rMin || '0.18') || 0.18);
+        const r1Max = Math.max(rMin, parseSpiceValue(p.r1Max || '1.0') || 1.0);
+        const rMode = String(p.rMode || 'NOM').toUpperCase();
+        const rCold = rMode === 'RMIN' ? rMin : (rMode === 'R1MAX' ? r1Max : 0.5 * (rMin + r1Max));
+        const pd = Math.max(0.05, parseSpiceValue(p.pd || '1.5') || 1.5);
+        subLines.push(`* PPTC equivalente en estado frío / potencia máxima aproximada (Pd=${pd}W)`);
+        subLines.push(`R_COLD 1 2 ${rCold}`);
+      }
+      subLines.push(`.ENDS ${info.mName}_SPICE`);
+    }
+    const endIdx = rewritten.findIndex(l => /^\s*\.END\b/i.test(l));
+    if (endIdx >= 0) rewritten.splice(endIdx, 0, ...subLines);
+    else rewritten.push(...subLines);
     out = rewritten.join('\n');
   }
 

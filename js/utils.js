@@ -118,3 +118,17 @@ export function pointToSegmentDist(px, py, x1, y1, x2, y2) {
 export function isPointOnSegment(px, py, x1, y1, x2, y2, tol = 1.5) {
   return pointToSegmentDist(px, py, x1, y1, x2, y2) <= tol;
 }
+
+export function getProbeBadgeBounds(pr, ctx = null) {
+  const txt = pr.label || `V(${pr.nodeName})`;
+  let w = txt.length * 6.5 + 10;
+  if (ctx) {
+    ctx.save();
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    w = ctx.measureText(txt).width + 10;
+    ctx.restore();
+  }
+  const dx = Number.isFinite(pr.labelDx) ? pr.labelDx : 6;
+  const dy = Number.isFinite(pr.labelDy) ? pr.labelDy : -22;
+  return { x: pr.x + dx, y: pr.y + dy, w, h: 16, text: txt };
+}

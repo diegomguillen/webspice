@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { parseSpiceValue } from './utils.js';
-import { PACKAGE_THERMAL_PRESETS } from './components.js';
+import { PACKAGE_THERMAL_PRESETS, computePptcTauTh } from './components.js';
 import { parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis } from './solver.js';
 import {
@@ -14,7 +14,12 @@ import {
   fitReverseBreakdown,
   buildDiodeModelText,
   computeElectrolyticParams,
-  computeTransformerParams
+  computeTransformerParams,
+  fitNtcCurve,
+  fitPtcCurve,
+  fitPptcTimeCurrentCurve,
+  buildThermistorModelText,
+  buildPptcModelText
 } from './component-studio-math.js';
 
 export function initComponentStudio({ onSaveModel, onNotify }) {
@@ -36,7 +41,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
   const ctxLoupe = loupeCanvas.getContext('2d');
 
   const st = {
-    tab: 'diode', // 'diode' | 'cap' | 'xfmr'
+    tab: 'diode', // 'diode' | 'cap' | 'xfmr' | 'therm' | 'pptc'
     image: null,
     zoom: 1,
     panX: 0,
@@ -59,7 +64,8 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
     points: [], // [{ px, py, series: 'fwd'|'rev' }]
     lastFit: null,
     lastCap: null,
-    lastXfmr: null
+    lastXfmr: null,
+    tabBuffers: {}
   };
 
   const isModalOpen = () => !modal.classList.contains('hidden');
@@ -255,6 +261,118 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
     c.strokeStyle = '#1e293b'; c.lineWidth = 1.5;
     c.strokeRect(ox, oy - gh, gw, gh);
     c.strokeStyle = '#cbd5e1'; c.lineWidth = 0.75;
+
+    if (kind === 'therm') {
+      const thermKind = document.getElementById('csThermKind')?.value || 'NTC';
+      for (let i = 1; i < 5; i++) {
+        const x = ox + (gw / 5) * i;
+        c.beginPath(); c.moveTo(x, oy - gh); c.lineTo(x, oy); c.stroke();
+      }
+      for (let dec = 0; dec <= 4; dec++) {
+        const y = oy - (gh / 4) * dec;
+        c.beginPath(); c.moveTo(ox, y); c.lineTo(ox + gw, y); c.stroke();
+      }
+      c.fillStyle = '#0f172a'; c.font = '11px sans-serif'; c.textAlign = 'center';
+      [-40, 0, 40, 80, 120, 150].forEach((t, i) => {
+        const px = ox + ((t + 40) / 190) * gw;
+        c.fillText(`${t}°C`, px, oy + 16);
+      });
+      c.fillText(`Temperatura (°C) — ${thermKind}`, ox + gw / 2, oy + 36);
+      c.textAlign = 'right';
+      ['10', '100', '1k', '10k', '100k'].forEach((lbl, dec) => c.fillText(lbl, ox - 8, oy - (gh / 4) * dec + 4));
+
+      c.beginPath();
+      c.strokeStyle = thermKind === 'NTC' ? '#0284c7' : '#ea580c';
+      c.lineWidth = 3;
+      let started = false;
+      for (let px = ox; px <= ox + gw; px += 1) {
+        const T = -40 + ((px - ox) / gw) * 190;
+        const rVal = thermKind === 'NTC'
+          ? 10000 * Math.exp(3950 * (1 / (T + 273.15) - 1 / 298.15))
+          : Math.exp(Math.log(1000) + (1 / (1 + Math.exp(-0.18 * (T - 80)))) * Math.log(1e6 / 1000));
+        if (rVal < 10 || rVal > 1e5) continue;
+        const logNorm = (Math.log10(rVal) - 1) / 4;
+        const py = oy - logNorm * gh;
+        if (!started) { c.moveTo(px, py); started = true; }
+        else c.lineTo(px, py);
+      }
+      c.stroke();
+
+      const img = new Image();
+      img.onload = () => {
+        applyNewImage(img);
+        st.calib.xScale = 'linear'; st.calib.yScale = 'log';
+        document.getElementById('csScaleX').value = 'linear';
+        document.getElementById('csScaleY').value = 'log';
+        st.calib.x1 = { px: ox, val: -40 };
+        st.calib.x2 = { px: ox + gw, val: 150 };
+        st.calib.y1 = { py: oy, val: 10 };
+        st.calib.y2 = { py: oy - gh, val: 100000 };
+        document.getElementById('csInX1').value = '-40';
+        document.getElementById('csInX2').value = '150';
+        document.getElementById('csInY1').value = '10';
+        document.getElementById('csInY2').value = '100k';
+        st.points = [];
+        updateCalibDom();
+        renderOverlay();
+        refreshThermOutputs(false);
+      };
+      img.src = off.toDataURL();
+      return;
+    }
+
+    if (kind === 'pptc') {
+      for (let dec = 0; dec <= 2; dec++) {
+        const x = ox + (gw / 2) * dec;
+        c.beginPath(); c.moveTo(x, oy - gh); c.lineTo(x, oy); c.stroke();
+      }
+      for (let dec = 0; dec <= 4; dec++) {
+        const y = oy - (gh / 4) * dec;
+        c.beginPath(); c.moveTo(ox, y); c.lineTo(ox + gw, y); c.stroke();
+      }
+      c.fillStyle = '#0f172a'; c.font = '11px sans-serif'; c.textAlign = 'center';
+      [0.5, 5, 50].forEach((val, dec) => c.fillText(`${val}A`, ox + (gw / 2) * dec, oy + 16));
+      c.fillText('Fault Current (A) — 0ZCF0075 (Log-Log)', ox + gw / 2, oy + 36);
+      c.textAlign = 'right';
+      ['0.01', '0.1', '1', '10', '100'].forEach((lbl, dec) => c.fillText(lbl, ox - 8, oy - (gh / 4) * dec + 4));
+
+      c.beginPath(); c.strokeStyle = '#16a34a'; c.lineWidth = 3;
+      let started = false;
+      const iTrig = 1.125, tau = 15.0;
+      for (let px = ox; px <= ox + gw; px += 1) {
+        const iVal = Math.pow(10, Math.log10(0.5) + ((px - ox) / gw) * (Math.log10(50) - Math.log10(0.5)));
+        if (iVal <= iTrig * 1.05) continue;
+        const ratio = Math.pow(iVal / iTrig, 2);
+        const tVal = tau * Math.log(ratio / (ratio - 1));
+        if (tVal < 0.01 || tVal > 100) continue;
+        const py = oy - ((Math.log10(tVal) - (-2)) / 4) * gh;
+        if (!started) { c.moveTo(px, py); started = true; }
+        else c.lineTo(px, py);
+      }
+      c.stroke();
+
+      const img = new Image();
+      img.onload = () => {
+        applyNewImage(img);
+        st.calib.xScale = 'log'; st.calib.yScale = 'log';
+        document.getElementById('csScaleX').value = 'log';
+        document.getElementById('csScaleY').value = 'log';
+        st.calib.x1 = { px: ox, val: 0.5 };
+        st.calib.x2 = { px: ox + gw, val: 50 };
+        st.calib.y1 = { py: oy, val: 0.01 };
+        st.calib.y2 = { py: oy - gh, val: 100 };
+        document.getElementById('csInX1').value = '0.5';
+        document.getElementById('csInX2').value = '50';
+        document.getElementById('csInY1').value = '10m';
+        document.getElementById('csInY2').value = '100';
+        st.points = [];
+        updateCalibDom();
+        renderOverlay();
+        refreshPptcOutputs(false);
+      };
+      img.src = off.toDataURL();
+      return;
+    }
 
     if (kind === 'zener') {
       for (let i = 1; i < 6; i++) {
@@ -460,6 +578,10 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
 
     if (st.tab === 'diode' && isCalibrated() && st.lastFit) {
       drawFittedDiodeCurve(st.lastFit);
+    } else if (st.tab === 'therm' && isCalibrated()) {
+      drawFittedThermCurve();
+    } else if (st.tab === 'pptc' && isCalibrated()) {
+      drawFittedPptcCurve();
     }
 
     st.points.forEach((pt, idx) => {
@@ -503,6 +625,62 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       const iVal = Math.max(1e-12, minI * Math.pow(maxI / Math.max(1e-12, minI), t));
       const vVal = evalShockleyV(iVal, fit.IS, fit.N, fit.RS, vt);
       const pxPt = unitsToPx(map === 'XV_YI' ? vVal : iVal, map === 'XV_YI' ? iVal : vVal);
+      if (!pxPt || !Number.isFinite(pxPt.px) || !Number.isFinite(pxPt.py)) continue;
+      if (pxPt.px < -40 || pxPt.px > overlayCanvas.width + 40 || pxPt.py < -40 || pxPt.py > overlayCanvas.height + 40) continue;
+      if (!started) { ctxOverlay.moveTo(pxPt.px, pxPt.py); started = true; }
+      else ctxOverlay.lineTo(pxPt.px, pxPt.py);
+    }
+    ctxOverlay.stroke();
+    ctxOverlay.restore();
+  }
+
+  function drawFittedThermCurve() {
+    const kind = document.getElementById('csThermKind')?.value || 'NTC';
+    const r25 = Math.max(1e-3, parseSpiceValue(document.getElementById('csThermR25').value) || 10000);
+    const beta = parseFloat(document.getElementById('csThermBeta').value) || 3950;
+    const ts = parseFloat(document.getElementById('csThermTs').value) || 80;
+    const ks = Math.max(0.01, parseFloat(document.getElementById('csThermKs').value) || 0.18);
+    const rMax = Math.max(r25 * 2, parseSpiceValue(document.getElementById('csThermRmax').value) || 1e6);
+    const tMin = Math.min(st.calib.x1.val, st.calib.x2.val);
+    const tMax = Math.max(st.calib.x1.val, st.calib.x2.val);
+    ctxOverlay.save();
+    ctxOverlay.strokeStyle = '#22d3ee';
+    ctxOverlay.lineWidth = 2.5;
+    ctxOverlay.setLineDash([6, 4]);
+    ctxOverlay.beginPath();
+    let started = false;
+    for (let k = 0; k <= 120; k++) {
+      const T = tMin + (k / 120) * (tMax - tMin);
+      const R = kind === 'NTC'
+        ? r25 * Math.exp(Math.max(-35, Math.min(35, beta * (1 / (T + 273.15) - 1 / 298.15))))
+        : Math.exp(Math.log(r25) + (1 / (1 + Math.exp(Math.max(-40, Math.min(40, -ks * (T - ts)))))) * Math.log(rMax / r25));
+      const pxPt = unitsToPx(T, R);
+      if (!pxPt || !Number.isFinite(pxPt.px) || !Number.isFinite(pxPt.py)) continue;
+      if (pxPt.px < -40 || pxPt.px > overlayCanvas.width + 40 || pxPt.py < -40 || pxPt.py > overlayCanvas.height + 40) continue;
+      if (!started) { ctxOverlay.moveTo(pxPt.px, pxPt.py); started = true; }
+      else ctxOverlay.lineTo(pxPt.px, pxPt.py);
+    }
+    ctxOverlay.stroke();
+    ctxOverlay.restore();
+  }
+
+  function drawFittedPptcCurve() {
+    const p = readPptcInputs();
+    const iTrig = 0.5 * (p.ih + p.it);
+    const tau = p.tauTh || computePptcTauTh(p);
+    const iMin = Math.max(iTrig * 1.03, Math.min(st.calib.x1.val, st.calib.x2.val));
+    const iMax = Math.max(iMin * 1.2, Math.max(st.calib.x1.val, st.calib.x2.val));
+    ctxOverlay.save();
+    ctxOverlay.strokeStyle = '#facc15';
+    ctxOverlay.lineWidth = 2.5;
+    ctxOverlay.setLineDash([6, 4]);
+    ctxOverlay.beginPath();
+    let started = false;
+    for (let k = 0; k <= 120; k++) {
+      const iVal = iMin * Math.pow(iMax / iMin, k / 120);
+      const ratio = Math.pow(iVal / iTrig, p.pExp);
+      const tVal = tau * Math.log(ratio / (ratio - 1));
+      const pxPt = unitsToPx(iVal, tVal);
       if (!pxPt || !Number.isFinite(pxPt.px) || !Number.isFinite(pxPt.py)) continue;
       if (pxPt.px < -40 || pxPt.px > overlayCanvas.width + 40 || pxPt.py < -40 || pxPt.py > overlayCanvas.height + 40) continue;
       if (!started) { ctxOverlay.moveTo(pxPt.px, pxPt.py); started = true; }
@@ -637,10 +815,147 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
     document.getElementById('csModelPreview').value = ext ? res.externalLibText : res.nativeModel;
   }
 
+  function readThermInputs() {
+    const kind = document.getElementById('csThermKind')?.value || 'NTC';
+    const r25 = Math.max(1e-3, parseSpiceValue(document.getElementById('csThermR25').value) || (kind === 'NTC' ? 10000 : 1000));
+    const beta = Math.max(100, parseFloat(document.getElementById('csThermBeta').value) || 3950);
+    const ts = parseFloat(document.getElementById('csThermTs').value);
+    const ks = Math.max(0.01, parseFloat(document.getElementById('csThermKs').value) || 0.18);
+    const rMax = Math.max(r25 * 2, parseSpiceValue(document.getElementById('csThermRmax').value) || 1e6);
+    const tauTh = Math.max(0, parseSpiceValue(document.getElementById('csThermTau').value) || 1.5);
+    return { kind, r25, beta, ts: Number.isFinite(ts) ? ts : 80, ks, rMax, tauTh };
+  }
+
+  function refreshThermOutputs(recomputeFit = true) {
+    const kind = document.getElementById('csThermKind').value;
+    document.getElementById('csThermNtcFields').classList.toggle('hidden', kind !== 'NTC');
+    document.getElementById('csThermPtcFields').classList.toggle('hidden', kind !== 'PTC');
+    // R25 is shared across NTC and PTC: keep R25 visible even for PTC!
+    document.getElementById('csThermNtcFields').classList.remove('hidden');
+    document.getElementById('csThermBeta').parentElement.classList.toggle('hidden', kind !== 'NTC');
+
+    const pts = isCalibrated()
+      ? st.points.map((pt, idx) => {
+          const u = pxToUnits(pt.px, pt.py);
+          return { idx, T: u.x, R: u.y };
+        })
+      : [];
+    document.getElementById('csThermPtCount').textContent = String(st.points.length);
+    const tbody = document.getElementById('csThermPtsBody');
+    if (st.points.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-slate-500 py-2">Sin puntos capturados</td></tr>';
+    } else if (!isCalibrated()) {
+      tbody.innerHTML = st.points.map((_, i) => `<tr><td class="px-2 py-0.5">#${i + 1}</td><td colspan="2" class="text-amber-300 px-2">Calibra ejes</td><td><button class="cs-del-therm-pt text-red-400 px-1" data-idx="${i}">&times;</button></td></tr>`).join('');
+    } else {
+      tbody.innerHTML = pts.map(p => `<tr><td class="px-2 py-0.5">#${p.idx + 1}</td><td class="px-2 py-0.5 text-cyan-300">${Number(p.T).toFixed(1)}</td><td class="px-2 py-0.5 text-emerald-300">${formatSpiceCompact(p.R)}</td><td><button class="cs-del-therm-pt text-red-400 px-1" data-idx="${p.idx}">&times;</button></td></tr>`).join('');
+    }
+
+    if (recomputeFit && isCalibrated() && pts.length > 0) {
+      if (kind === 'NTC') {
+        const fit = fitNtcCurve(pts, parseSpiceValue(document.getElementById('csThermR25').value) || 10000, parseFloat(document.getElementById('csThermBeta').value) || 3950);
+        if (fit) {
+          document.getElementById('csThermR25').value = formatSpiceCompact(fit.R25);
+          document.getElementById('csThermBeta').value = String(Math.round(fit.BETA));
+          document.getElementById('csThermFitSummary').textContent = `Ajuste NTC: R25=${formatSpiceCompact(fit.R25)}Ω | β=${Math.round(fit.BETA)}K | Error RMS: ${fit.rmsErrPct.toFixed(2)}%`;
+        }
+      } else if (pts.length >= 2) {
+        const fit = fitPtcCurve(pts);
+        if (fit) {
+          document.getElementById('csThermR25').value = formatSpiceCompact(fit.R25);
+          document.getElementById('csThermTs').value = fit.TS.toFixed(1);
+          document.getElementById('csThermKs').value = fit.KS.toFixed(3);
+          document.getElementById('csThermRmax').value = formatSpiceCompact(fit.RMAX);
+          document.getElementById('csThermFitSummary').textContent = `Ajuste PTC: Ts=${fit.TS.toFixed(1)}°C | ks=${fit.KS.toFixed(3)}/°C | Error RMS: ${fit.rmsErrPct.toFixed(2)}%`;
+        }
+      } else {
+        document.getElementById('csThermFitSummary').textContent = 'Captura al menos 2 puntos (mejor 4–8 desde frío hasta caliente).';
+      }
+    }
+
+    const th = readThermInputs();
+    const ext = document.getElementById('csPreviewExt').checked;
+    document.getElementById('csModelPreview').value = buildThermistorModelText({
+      name: document.getElementById('csCompName').value,
+      ...th,
+      rthJa: getRthVal() ?? (th.kind === 'NTC' ? 150 : 120),
+      externalLib: ext
+    });
+    renderOverlay();
+  }
+
+  function readPptcInputs() {
+    const parsePos = (id, fb) => {
+      const v = parseSpiceValue(document.getElementById(id).value);
+      return Number.isFinite(v) && v > 0 ? v : fb;
+    };
+    const ih = parsePos('csPptcIH', 0.75);
+    const it = Math.max(ih * 1.05, parsePos('csPptcIT', 1.5));
+    const vMax = parsePos('csPptcVmax', 33);
+    const pd = parsePos('csPptcPd', 1.5);
+    const rMin = parsePos('csPptcRmin', 0.18);
+    const r1Max = Math.max(rMin, parsePos('csPptcR1max', 1.0));
+    const iTest = Math.max(it * 1.05, parsePos('csPptcItest', 8.0));
+    const tTripTest = parsePos('csPptcTtrip', 0.3);
+    const pExp = Math.max(1.2, Math.min(4.0, parseFloat(document.getElementById('csPptcPexp').value) || 2.0));
+    const derate85 = Math.max(0.05, Math.min(0.95, parseFloat(document.getElementById('csPptcDerate85').value) || 0.43));
+    const tTrip = Math.max(50, parseFloat(document.getElementById('csPptcTpol').value) || 125);
+    const tauRaw = parseSpiceValue(document.getElementById('csPptcTau').value);
+    const tauTh = Number.isFinite(tauRaw) && tauRaw > 0 ? tauRaw : null;
+    return { ih, it, vMax, pd, rMin, r1Max, iTest, tTripTest, pExp, derate85, tTrip, tauTh };
+  }
+
+  function refreshPptcOutputs(recomputeFit = true) {
+    const pts = isCalibrated()
+      ? st.points.map((pt, idx) => {
+          const u = pxToUnits(pt.px, pt.py);
+          return { idx, I: u.x, t: u.y };
+        })
+      : [];
+    document.getElementById('csPptcPtCount').textContent = String(st.points.length);
+    const tbody = document.getElementById('csPptcPtsBody');
+    if (st.points.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-slate-500 py-2">Sin puntos capturados</td></tr>';
+    } else if (!isCalibrated()) {
+      tbody.innerHTML = st.points.map((_, i) => `<tr><td class="px-2 py-0.5">#${i + 1}</td><td colspan="2" class="text-amber-300 px-2">Calibra ejes</td><td><button class="cs-del-pptc-pt text-red-400 px-1" data-idx="${i}">&times;</button></td></tr>`).join('');
+    } else {
+      tbody.innerHTML = pts.map(p => `<tr><td class="px-2 py-0.5">#${p.idx + 1}</td><td class="px-2 py-0.5 text-amber-300">${formatSpiceCompact(p.I)}</td><td class="px-2 py-0.5 text-emerald-300">${formatSpiceCompact(p.t)}</td><td><button class="cs-del-pptc-pt text-red-400 px-1" data-idx="${p.idx}">&times;</button></td></tr>`).join('');
+    }
+
+    const baseP = readPptcInputs();
+    if (recomputeFit && isCalibrated() && pts.length > 0) {
+      const fit = fitPptcTimeCurrentCurve(pts, { ih: baseP.ih, it: baseP.it });
+      if (fit) {
+        document.getElementById('csPptcPexp').value = fit.pExp.toFixed(2);
+        document.getElementById('csPptcTau').value = formatSpiceCompact(fit.tauTh);
+        document.getElementById('csPptcItest').value = formatSpiceCompact(fit.iTest);
+        document.getElementById('csPptcTtrip').value = formatSpiceCompact(fit.tTripTest);
+        document.getElementById('csPptcFitSummary').textContent = `Ajuste Log-Log: p=${fit.pExp.toFixed(2)} | τ_th=${formatSpiceCompact(fit.tauTh)}s | Error RMS: ${fit.rmsErrPct.toFixed(2)}%`;
+      } else {
+        document.getElementById('csPptcFitSummary').textContent = 'Todos los puntos deben tener I > (IH+IT)/2 y t > 0.';
+      }
+    }
+
+    const finalP = readPptcInputs();
+    const tauDisp = finalP.tauTh || computePptcTauTh(finalP);
+    if (!document.getElementById('csPptcTau').value) {
+      document.getElementById('csPptcTau').placeholder = `Auto (${formatSpiceCompact(tauDisp)}s)`;
+    }
+    const ext = document.getElementById('csPreviewExt').checked;
+    document.getElementById('csModelPreview').value = buildPptcModelText({
+      name: document.getElementById('csCompName').value,
+      ...finalP,
+      rthJa: getRthVal() ?? 68,
+      externalLib: ext
+    });
+    renderOverlay();
+  }
+
   function refreshAllOutputs() {
     if (st.tab === 'diode') refreshDiodeOutputs(true);
     else if (st.tab === 'cap') refreshCapOutputs();
-    else refreshXfmrOutputs();
+    else if (st.tab === 'xfmr') refreshXfmrOutputs();
+    else if (st.tab === 'therm') refreshThermOutputs(true);
+    else refreshPptcOutputs(true);
   }
 
   // --- Banco de pruebas real con el solver de WebSPICE ---
@@ -699,7 +1014,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
         plotVerificationCurve(ctx, canvas, freqs.map(f => Math.log10(f)), zMags.map(z => Math.log10(z)), 'log10(f)', 'log10(|Z|)', []);
         statusEl.textContent = `✓ Barrido |Z|(f): ${formatSpiceCompact(zMags[0])}Ω @1Hz → ${formatSpiceCompact(zMags.at(-1))}Ω (ESR=${formatSpiceCompact(cap.esr)}Ω)`;
         statusEl.className = 'text-[10px] font-mono text-emerald-300';
-      } else {
+      } else if (st.tab === 'xfmr') {
         const xf = st.lastXfmr;
         if (!xf) return;
         const fTest = Math.max(10, parseSpiceValue(document.getElementById('csXfFreq').value) || 50);
@@ -718,6 +1033,52 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
         plotVerificationCurve(ctx, canvas, simResult.xAxis.map(t => t * 1000), vSec, 't (ms)', 'Vs (V)', []);
         statusEl.textContent = `✓ .TRAN con carga ${rLoad.toFixed(1)}Ω (${xf.va}VA): Vs_rms = ${vSecRms.toFixed(2)} V (no conv: ${nonConvergedCount})`;
         statusEl.className = 'text-[10px] font-mono text-emerald-300';
+      } else if (st.tab === 'therm') {
+        const th = readThermInputs();
+        const name = sanitizeSpiceName(document.getElementById('csCompName').value, th.kind === 'NTC' ? 'NTC_TEST' : 'PTC_TEST');
+        const modLine = buildThermistorModelText({ name, ...th, rthJa: getRthVal() ?? 150, externalLib: false });
+        const net = `V1 n1 0 DC 1\nRT1 n1 0 ${name}\n${modLine}\n.OP\n.END`;
+        const { circuit } = parseNetlistTextToCircuit(net);
+        const temps = [];
+        const logRs = [];
+        for (let T = -20; T <= 140; T += 8) {
+          const { simResult } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: T });
+          const iVal = Math.abs(simResult.traces['I(RT1)']?.[0] || 1e-6);
+          temps.push(T);
+          logRs.push(Math.log10(Math.max(1e-3, 1 / iVal)));
+        }
+        const ovPts = isCalibrated()
+          ? st.points.map(pt => { const u = pxToUnits(pt.px, pt.py); return { V: u.x, I: Math.log10(Math.max(1e-3, u.y)), series: 'fwd' }; })
+          : [];
+        plotVerificationCurve(ctx, canvas, temps, logRs, 'T (°C)', 'log10(R)', ovPts);
+        const r25Sim = Math.pow(10, logRs[Math.min(logRs.length - 1, Math.round((25 - (-20)) / 8))]);
+        statusEl.textContent = `✓ Barrido .OP T=-20..140°C OK (${temps.length} pts, R@28°C ≈ ${formatSpiceCompact(r25Sim)}Ω)`;
+        statusEl.className = 'text-[10px] font-mono text-emerald-300';
+      } else if (st.tab === 'pptc') {
+        const p = readPptcInputs();
+        const name = sanitizeSpiceName(document.getElementById('csCompName').value, 'PPTC_TEST');
+        const modLine = buildPptcModelText({ name, ...p, rthJa: getRthVal() ?? 68, externalLib: false });
+        const rCold = 0.5 * (p.rMin + p.r1Max);
+        const vSupply = Math.min(Math.max(5, p.vMax * 0.5), 24);
+        const rLoad = Math.max(0.05, vSupply / p.iTest - rCold);
+        const tStop = Math.min(3.0, Math.max(0.2, p.tTripTest * 2.5));
+        const tStep = tStop / 250;
+        const net = `V1 in 0 DC ${vSupply.toFixed(2)}\nR_F1 in out ${name}\nRload out 0 ${rLoad.toFixed(4)}\n${modLine}\n.TRAN ${tStep.toExponential(2)} ${tStop.toExponential(2)}\n.END`;
+        const { circuit } = parseNetlistTextToCircuit(net);
+        const { simResult, nonConvergedCount } = runCircuitAnalysis(circuit, {
+          simType: 'TRAN', tranStep: String(tStep), tranStop: String(tStop), ambientTempC: 23
+        });
+        const xsMs = simResult.xAxis.map(t => t * 1000);
+        const is = simResult.traces['I(F1)'] || simResult.traces['I(R_F1)'] || [];
+        const iMax = Math.max(...is.map(Math.abs), 0);
+        const iEnd = Math.abs(is[is.length - 1] || 0);
+        const tripIdx = is.findIndex(v => Math.abs(v) < iMax * 0.5);
+        const tTripSim = tripIdx >= 0 ? simResult.xAxis[tripIdx] : null;
+        plotVerificationCurve(ctx, canvas, xsMs, is, 't (ms)', 'I (A)', []);
+        statusEl.textContent = tTripSim !== null
+          ? `✓ Disparo simulado @ ${formatSpiceCompact(tTripSim)}s (I_ini=${iMax.toFixed(2)}A → I_hold=${(iEnd * 1000).toFixed(1)}mA, no conv:${nonConvergedCount})`
+          : `I_ini=${iMax.toFixed(2)}A (no disparó en ${tStop.toFixed(2)}s, sube Itest o duración)`;
+        statusEl.className = tTripSim !== null ? 'text-[10px] font-mono text-emerald-300' : 'text-[10px] font-mono text-amber-300';
       }
     } catch (err) {
       statusEl.textContent = `✕ Error en verificación: ${err.message}`;
@@ -785,6 +1146,17 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
 
   document.querySelectorAll('.cs-tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      const prevTab = st.tab;
+      if (['diode', 'therm', 'pptc'].includes(prevTab)) {
+        st.tabBuffers[prevTab] = {
+          image: st.image,
+          zoom: st.zoom,
+          panX: st.panX,
+          panY: st.panY,
+          calib: JSON.parse(JSON.stringify(st.calib)),
+          points: [...st.points]
+        };
+      }
       st.tab = btn.dataset.cstype;
       document.querySelectorAll('.cs-tab-btn').forEach(b => {
         const active = b.dataset.cstype === st.tab;
@@ -792,7 +1164,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
           ? 'cs-tab-btn px-2.5 py-1 rounded-md font-semibold bg-cyan-500/20 text-cyan-300'
           : 'cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white';
       });
-      const showDigitizer = st.tab === 'diode';
+      const showDigitizer = ['diode', 'therm', 'pptc'].includes(st.tab);
       digitizerPane.classList.toggle('hidden', !showDigitizer);
       configPane.classList.toggle('lg:w-[440px]', showDigitizer);
       configPane.classList.toggle('lg:w-full', !showDigitizer);
@@ -802,17 +1174,56 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       document.getElementById('csPanelDiode').classList.toggle('hidden', st.tab !== 'diode');
       document.getElementById('csPanelCap').classList.toggle('hidden', st.tab !== 'cap');
       document.getElementById('csPanelXfmr').classList.toggle('hidden', st.tab !== 'xfmr');
+      document.getElementById('csPanelTherm').classList.toggle('hidden', st.tab !== 'therm');
+      document.getElementById('csPanelPptc').classList.toggle('hidden', st.tab !== 'pptc');
       document.getElementById('csTempWrap').classList.toggle('hidden', st.tab !== 'diode');
 
-      if (st.tab === 'cap' && /^LED_|ZENER_|XFMR_/i.test(document.getElementById('csCompName').value)) {
+      document.getElementById('csSeriesWrap').classList.toggle('hidden', st.tab !== 'diode');
+      document.getElementById('btnCsSampleFwd').classList.toggle('hidden', st.tab !== 'diode');
+      document.getElementById('btnCsSampleZener').classList.toggle('hidden', st.tab !== 'diode');
+      document.getElementById('btnCsSampleTherm').classList.toggle('hidden', st.tab !== 'therm');
+      document.getElementById('btnCsSamplePptc').classList.toggle('hidden', st.tab !== 'pptc');
+
+      if (showDigitizer) {
+        const buf = st.tabBuffers[st.tab];
+        if (buf && buf.image) {
+          st.calib = JSON.parse(JSON.stringify(buf.calib));
+          st.points = [...buf.points];
+          document.getElementById('csScaleX').value = st.calib.xScale;
+          document.getElementById('csScaleY').value = st.calib.yScale;
+          document.getElementById('csInX1').value = formatSpiceCompact(st.calib.x1.val);
+          document.getElementById('csInX2').value = formatSpiceCompact(st.calib.x2.val);
+          document.getElementById('csInY1').value = formatSpiceCompact(st.calib.y1.val);
+          document.getElementById('csInY2').value = formatSpiceCompact(st.calib.y2.val);
+          applyNewImage(buf.image);
+          st.zoom = buf.zoom; st.panX = buf.panX; st.panY = buf.panY;
+          updateTransform();
+          updateCalibDom();
+          renderOverlay();
+        } else {
+          st.points = [];
+          loadSampleGraph(st.tab === 'therm' ? 'therm' : (st.tab === 'pptc' ? 'pptc' : 'fwd'));
+        }
+      }
+
+      if (st.tab === 'cap' && /^LED_|ZENER_|XFMR_|NTC_|PTC_|0ZCF|PPTC_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'CAP_100u_EL';
         document.getElementById('csPkgSelect').value = 'EL_8X11';
         document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.EL_8X11.rthJa);
-      } else if (st.tab === 'xfmr' && /^LED_|ZENER_|CAP_/i.test(document.getElementById('csCompName').value)) {
+      } else if (st.tab === 'xfmr' && /^LED_|ZENER_|CAP_|NTC_|PTC_|0ZCF|PPTC_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'XFMR_230_12V';
         document.getElementById('csPkgSelect').value = 'XFMR_PCB';
         document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.XFMR_PCB.rthJa);
-      } else if (st.tab === 'diode' && /^CAP_|XFMR_/i.test(document.getElementById('csCompName').value)) {
+      } else if (st.tab === 'therm' && /^LED_|ZENER_|CAP_|XFMR_|0ZCF|PPTC_/i.test(document.getElementById('csCompName').value)) {
+        const k = document.getElementById('csThermKind').value;
+        document.getElementById('csCompName').value = k === 'NTC' ? 'NTC_CUSTOM' : 'PTC_CUSTOM';
+        document.getElementById('csPkgSelect').value = 'SMD_0805';
+        document.getElementById('csRthJa').value = String(k === 'NTC' ? 150 : 120);
+      } else if (st.tab === 'pptc' && /^LED_|ZENER_|CAP_|XFMR_|NTC_|PTC_/i.test(document.getElementById('csCompName').value)) {
+        document.getElementById('csCompName').value = 'PPTC_0ZCF_CUSTOM';
+        document.getElementById('csPkgSelect').value = 'SMD_2920';
+        document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.SMD_2920.rthJa);
+      } else if (st.tab === 'diode' && /^CAP_|XFMR_|NTC_|PTC_|0ZCF|PPTC_/i.test(document.getElementById('csCompName').value)) {
         document.getElementById('csCompName').value = 'LED_CUSTOM';
         document.getElementById('csPkgSelect').value = 'SMD_0805';
         document.getElementById('csRthJa').value = String(PACKAGE_THERMAL_PRESETS.SMD_0805.rthJa);
@@ -840,7 +1251,9 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
   });
   document.getElementById('btnCsSampleFwd').addEventListener('click', () => loadSampleGraph('fwd'));
   document.getElementById('btnCsSampleZener').addEventListener('click', () => loadSampleGraph('zener'));
-  document.getElementById('btnCsLoadSampleDirect').addEventListener('click', () => loadSampleGraph('fwd'));
+  document.getElementById('btnCsSampleTherm').addEventListener('click', () => loadSampleGraph('therm'));
+  document.getElementById('btnCsSamplePptc').addEventListener('click', () => loadSampleGraph('pptc'));
+  document.getElementById('btnCsLoadSampleDirect').addEventListener('click', () => loadSampleGraph(st.tab === 'therm' ? 'therm' : (st.tab === 'pptc' ? 'pptc' : 'fwd')));
   document.getElementById('btnCsResetView').addEventListener('click', fitToScreen);
   document.getElementById('btnCsWizard').addEventListener('click', startWizard);
   document.getElementById('btnCsCancelCalib').addEventListener('click', cancelCalibration);
@@ -906,7 +1319,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       const snapped = snapToCurvePixel(coords.x, coords.y);
       st.points.push({ px: snapped.x, py: snapped.y, series: st.series });
       st.dragPtIdx = st.points.length - 1;
-      refreshDiodeOutputs(true);
+      refreshAllOutputs();
     }
   });
 
@@ -930,7 +1343,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       }
       if (st.dragPtIdx >= 0) {
         st.points[st.dragPtIdx] = { ...st.points[st.dragPtIdx], px: coords.x, py: coords.y };
-        refreshDiodeOutputs(true);
+        refreshAllOutputs();
       }
     }
   });
@@ -959,7 +1372,7 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
   }, { passive: false });
 
   window.addEventListener('paste', e => {
-    if (!isModalOpen() || st.tab !== 'diode') return;
+    if (!isModalOpen() || !['diode', 'therm', 'pptc'].includes(st.tab)) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
@@ -1026,8 +1439,39 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
 
   document.getElementById('csCompName').addEventListener('input', () => {
     if (st.tab === 'diode') updateDiodePreviewText();
-    else if (st.tab === 'cap') refreshCapOutputs();
-    else refreshXfmrOutputs();
+    else refreshAllOutputs();
+  });
+
+  document.getElementById('csThermPtsBody').addEventListener('click', e => {
+    const btn = e.target.closest('.cs-del-therm-pt');
+    if (!btn) return;
+    const idx = parseInt(btn.dataset.idx, 10);
+    if (!Number.isNaN(idx)) { st.points.splice(idx, 1); refreshThermOutputs(true); }
+  });
+  document.getElementById('btnCsClearThermPts').addEventListener('click', () => { st.points = []; refreshThermOutputs(true); });
+  document.getElementById('btnCsFitTherm').addEventListener('click', () => refreshThermOutputs(true));
+  document.getElementById('csThermKind').addEventListener('change', () => {
+    const k = document.getElementById('csThermKind').value;
+    if (/^NTC_|^PTC_/i.test(document.getElementById('csCompName').value)) {
+      document.getElementById('csCompName').value = k === 'NTC' ? 'NTC_CUSTOM' : 'PTC_CUSTOM';
+    }
+    if (st.points.length === 0) loadSampleGraph('therm');
+    else refreshThermOutputs(true);
+  });
+  ['csThermR25', 'csThermBeta', 'csThermTs', 'csThermKs', 'csThermRmax', 'csThermTau'].forEach(id => {
+    document.getElementById(id).addEventListener('input', () => refreshThermOutputs(false));
+  });
+
+  document.getElementById('csPptcPtsBody').addEventListener('click', e => {
+    const btn = e.target.closest('.cs-del-pptc-pt');
+    if (!btn) return;
+    const idx = parseInt(btn.dataset.idx, 10);
+    if (!Number.isNaN(idx)) { st.points.splice(idx, 1); refreshPptcOutputs(true); }
+  });
+  document.getElementById('btnCsClearPptcPts').addEventListener('click', () => { st.points = []; refreshPptcOutputs(true); });
+  document.getElementById('btnCsFitPptc').addEventListener('click', () => refreshPptcOutputs(true));
+  ['csPptcIH', 'csPptcIT', 'csPptcVmax', 'csPptcPd', 'csPptcRmin', 'csPptcR1max', 'csPptcItest', 'csPptcTtrip', 'csPptcPexp', 'csPptcDerate85', 'csPptcTpol', 'csPptcTau'].forEach(id => {
+    document.getElementById(id).addEventListener('input', () => refreshPptcOutputs(false));
   });
 
   const pkgSel = document.getElementById('csPkgSelect');
@@ -1080,11 +1524,21 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       compatType = 'C';
       cleanName = st.lastCap.name;
       nativeModel = st.lastCap.nativeModel;
-    } else {
+    } else if (st.tab === 'xfmr') {
       refreshXfmrOutputs();
       compatType = 'XFMR';
       cleanName = st.lastXfmr.name;
       nativeModel = st.lastXfmr.nativeModel;
+    } else if (st.tab === 'therm') {
+      const th = readThermInputs();
+      compatType = th.kind;
+      cleanName = sanitizeSpiceName(document.getElementById('csCompName').value, `${th.kind}_CUSTOM`);
+      nativeModel = buildThermistorModelText({ name: cleanName, ...th, rthJa: getRthVal() ?? (th.kind === 'NTC' ? 150 : 120), externalLib: false });
+    } else {
+      const p = readPptcInputs();
+      compatType = 'PPTC';
+      cleanName = sanitizeSpiceName(document.getElementById('csCompName').value, 'PPTC_CUSTOM');
+      nativeModel = buildPptcModelText({ name: cleanName, ...p, rthJa: getRthVal() ?? 68, externalLib: false });
     }
     if (onSaveModel) onSaveModel({ name: cleanName, compatType, nativeModel });
     closeModal();
@@ -1109,8 +1563,16 @@ export function initComponentStudio({ onSaveModel, onNotify }) {
       refreshCapOutputs();
       return st.lastCap.externalLibText;
     }
-    refreshXfmrOutputs();
-    return st.lastXfmr.externalLibText;
+    if (st.tab === 'xfmr') {
+      refreshXfmrOutputs();
+      return st.lastXfmr.externalLibText;
+    }
+    if (st.tab === 'therm') {
+      const th = readThermInputs();
+      return buildThermistorModelText({ name: document.getElementById('csCompName').value, ...th, externalLib: true });
+    }
+    const p = readPptcInputs();
+    return buildPptcModelText({ name: document.getElementById('csCompName').value, ...p, externalLib: true });
   };
 
   document.getElementById('btnCsCopyLib').addEventListener('click', async () => {

@@ -91,6 +91,7 @@
         <option value="voltage_divider" class="bg-lab-panel">Divisor de Tensión DC</option>
         <option value="zener_regulator" class="bg-lab-panel">Regulador de Tensión Zener (5.1V)</option>
         <option value="tvs_clamp" class="bg-lab-panel">Protección Transitorios TVS</option>
+        <option value="mcu_gpio_esd" class="bg-lab-panel">Protección ESD Entrada GPIO MCU (3.3V)</option>
         <option value="mosfet_switch" class="bg-lab-panel">Conmutador / Inversor MOSFET N</option>
         <option value="rectifier_half" class="bg-lab-panel">Rectificador Media Onda + C</option>
         <option value="rectifier_bridge" class="bg-lab-panel">Rectificador Puente Onda Completa</option>
@@ -101,6 +102,7 @@
         <option value="current_sense_lm358" class="bg-lab-panel">Sensado Corriente Shunt + LM358 (5P)</option>
         <option value="regulador_7805_psrr" class="bg-lab-panel">Regulador 7805 + Efecto PSRR</option>
         <option value="coil_flyback_diode" class="bg-lab-panel">Bobina + Transistor + Diodo Flyback</option>
+        <option value="pptc_overload_protection" class="bg-lab-panel">Protección Sobrecarga Fusible PPTC (0ZCF)</option>
         <option value="bjt_ce" class="bg-lab-panel">Amplificador Emisor Común BJT</option>
         <option value="diode_iv" class="bg-lab-panel">Curva Característica I-V Diodo</option>
       </select>
@@ -581,10 +583,12 @@
             <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow shadow-emerald-400/50"></span>
             <h3 class="font-bold text-white text-sm tracking-wide">Suite de Creación de Componentes</h3>
           </div>
-          <div class="flex bg-[#070a10] p-0.5 rounded-lg border border-lab-border text-xs">
+          <div class="flex flex-wrap bg-[#070a10] p-0.5 rounded-lg border border-lab-border text-xs">
             <button class="cs-tab-btn px-2.5 py-1 rounded-md font-semibold bg-cyan-500/20 text-cyan-300" data-cstype="diode">Diodos / LED / Zener / TVS</button>
             <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="cap">Condensador Electrolítico</button>
             <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="xfmr">Transformador</button>
+            <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="therm">Termistor NTC / PTC</button>
+            <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="pptc">Fusible PTC (PPTC)</button>
           </div>
         </div>
         <div class="flex items-center gap-2">
@@ -611,6 +615,8 @@
               </label>
               <button id="btnCsSampleFwd" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">Muestra LED/Diodo</button>
               <button id="btnCsSampleZener" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">Muestra Zener</button>
+              <button id="btnCsSampleTherm" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300">Muestra NTC / PTC</button>
+              <button id="btnCsSamplePptc" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-amber-300">Muestra 0ZCF (Time-to-Trip)</button>
               <button id="btnCsResetView" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">1:1 Ajustar</button>
               <label class="flex items-center gap-1 text-slate-300 ml-1 cursor-pointer" title="Ajusta el clic automáticamente al píxel más oscuro/coloreado de la traza">
                 <input type="checkbox" id="csAutoSnap" checked class="accent-cyan-400">
@@ -796,6 +802,82 @@
               <div><label class="block text-[10px] text-slate-400 mb-1">Tipo de Núcleo</label><select id="csXfCore" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1 text-xs text-white"><option value="laminated">Chapa laminada (k=0.995)</option><option value="toroidal">Toroidal (k=0.998)</option><option value="ferrite">Ferrita (k=0.990)</option></select></div>
             </div>
             <div id="csXfResults" class="bg-lab-surface border border-purple-500/30 rounded-lg p-2.5 font-mono text-[11px] space-y-1 text-slate-200"></div>
+          </div>
+
+          <!-- PANEL TERMISTOR NTC / PTC -->
+          <div id="csPanelTherm" class="hidden space-y-2.5">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Tipo de Termistor</label>
+                <select id="csThermKind" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 text-xs text-white">
+                  <option value="NTC">NTC (Coeficiente Negativo)</option>
+                  <option value="PTC">PTC (Sensor / Conmutación Curie)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Inercia Térmica τ_th (s, 0=solo Tamb)</label>
+                <input id="csThermTau" type="text" value="1.5" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 font-mono text-xs text-white">
+              </div>
+            </div>
+            <div class="bg-lab-surface border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-cyan-300">Puntos R(T) capturados (<span id="csThermPtCount">0</span>)</span>
+                <div class="flex gap-1.5">
+                  <button id="btnCsFitTherm" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 font-semibold">Recalcular</button>
+                  <button id="btnCsClearThermPts" class="px-2 py-0.5 rounded bg-red-950/60 text-red-300 hover:bg-red-900/60">Limpiar</button>
+                </div>
+              </div>
+              <div class="max-h-28 overflow-y-auto border border-lab-border rounded bg-[#070a10]">
+                <table class="w-full text-[10px] font-mono">
+                  <thead class="bg-lab-panel text-slate-400"><tr><th class="px-2 py-1 text-left">#</th><th class="px-2 py-1 text-left">T (°C)</th><th class="px-2 py-1 text-left">R (Ω)</th><th></th></tr></thead>
+                  <tbody id="csThermPtsBody"></tbody>
+                </table>
+              </div>
+              <div id="csThermFitSummary" class="text-[10px] font-mono text-cyan-300 bg-[#070a10] border border-lab-border rounded px-2 py-1">Calibra X = T (°C), Y = R (Ω) y haz clic sobre la curva R-T.</div>
+            </div>
+            <div id="csThermNtcFields" class="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+              <div><label class="text-slate-400">R25 (Ω @ 25°C)</label><input id="csThermR25" type="text" value="10k" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Beta B25/85 (K)</label><input id="csThermBeta" type="text" value="3950" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+            </div>
+            <div id="csThermPtcFields" class="hidden grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div><label class="text-slate-400">Ts Curie (°C)</label><input id="csThermTs" type="text" value="80" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Pendiente ks (1/°C)</label><input id="csThermKs" type="text" value="0.18" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Rmax caliente (Ω)</label><input id="csThermRmax" type="text" value="1Meg" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+            </div>
+          </div>
+
+          <!-- PANEL FUSIBLE REARMABLE PTC (PPTC) -->
+          <div id="csPanelPptc" class="hidden space-y-2.5">
+            <div class="bg-lab-surface border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-amber-300">Curva Log-Log Time-to-Trip (<span id="csPptcPtCount">0</span>)</span>
+                <div class="flex gap-1.5">
+                  <button id="btnCsFitPptc" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 font-semibold">Ajustar Curva</button>
+                  <button id="btnCsClearPptcPts" class="px-2 py-0.5 rounded bg-red-950/60 text-red-300 hover:bg-red-900/60">Limpiar</button>
+                </div>
+              </div>
+              <div class="max-h-24 overflow-y-auto border border-lab-border rounded bg-[#070a10]">
+                <table class="w-full text-[10px] font-mono">
+                  <thead class="bg-lab-panel text-slate-400"><tr><th class="px-2 py-1 text-left">#</th><th class="px-2 py-1 text-left">I_fault (A)</th><th class="px-2 py-1 text-left">t_trip (s)</th><th></th></tr></thead>
+                  <tbody id="csPptcPtsBody"></tbody>
+                </table>
+              </div>
+              <div id="csPptcFitSummary" class="text-[10px] font-mono text-amber-300 bg-[#070a10] border border-lab-border rounded px-2 py-1">Calibra X = I (A, Log10), Y = Time (s, Log10) o introduce IH/IT/Itest/t_trip.</div>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div><label class="text-slate-400">IH Hold (A)</label><input id="csPptcIH" type="text" value="0.75" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">IT Trip (A)</label><input id="csPptcIT" type="text" value="1.50" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Vmax (V)</label><input id="csPptcVmax" type="text" value="33" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Pd Tripped (W)</label><input id="csPptcPd" type="text" value="1.5" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Rmin (Ω)</label><input id="csPptcRmin" type="text" value="0.18" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">R1max (Ω)</label><input id="csPptcR1max" type="text" value="1.00" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Itest (A)</label><input id="csPptcItest" type="text" value="8.0" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">t_trip @ Itest (s)</label><input id="csPptcTtrip" type="text" value="0.3" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Exponente p</label><input id="csPptcPexp" type="text" value="2.0" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">Derating 85°C</label><input id="csPptcDerate85" type="text" value="0.43" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">T_trip (°C)</label><input id="csPptcTpol" type="text" value="125" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">τ_th calc. (s)</label><input id="csPptcTau" type="text" value="" placeholder="Auto" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-cyan-200"></div>
+            </div>
           </div>
 
           <!-- VERIFICACIÓN CON SOLVER WEBSPICE -->
@@ -1039,23 +1121,23 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261215n",
-    "./js/state.js": "./js/state.js?v=20261215n",
-    "./js/components.js": "./js/components.js?v=20261215n",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215n",
-    "./js/solver.js": "./js/solver.js?v=20261215n",
-    "./js/topology.js": "./js/topology.js?v=20261215n",
-    "./js/schematic.js": "./js/schematic.js?v=20261215n",
-    "./js/scope.js": "./js/scope.js?v=20261215n",
-    "./js/presets.js": "./js/presets.js?v=20261215n",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215n",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261215n",
-    "./js/share-link.js": "./js/share-link.js?v=20261215n",
-    "./js/optimizer.js": "./js/optimizer.js?v=20261215n",
-    "./js/main.js": "./js/main.js?v=20261215n"
+    "./js/utils.js": "./js/utils.js?v=20261215p",
+    "./js/state.js": "./js/state.js?v=20261215p",
+    "./js/components.js": "./js/components.js?v=20261215p",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215p",
+    "./js/solver.js": "./js/solver.js?v=20261215p",
+    "./js/topology.js": "./js/topology.js?v=20261215p",
+    "./js/schematic.js": "./js/schematic.js?v=20261215p",
+    "./js/scope.js": "./js/scope.js?v=20261215p",
+    "./js/presets.js": "./js/presets.js?v=20261215p",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215p",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215p",
+    "./js/share-link.js": "./js/share-link.js?v=20261215p",
+    "./js/optimizer.js": "./js/optimizer.js?v=20261215p",
+    "./js/main.js": "./js/main.js?v=20261215p"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261215n"></script>
+<script type="module" src="./js/main.js?v=20261215p"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 // RENDERIZADO DE ESQUEMÁTICO Y SÍMBOLOS ELECTRÓNICOS EN CANVAS
 // ============================================================================
 
-import { GRID_SIZE, pointKey, isPointOnSegment, formatSI } from './utils.js';
+import { GRID_SIZE, pointKey, isPointOnSegment, formatSI, getProbeBadgeBounds } from './utils.js';
 import { APP } from './state.js';
 import { COMPONENT_DEFS, getSubcktLocalPins, getComponentWorldPins } from './components.js';
 import { applyModelToComponent } from './spice-parser.js';
@@ -134,6 +134,44 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.lineTo(4, 8); ctx.lineTo(12, -8); ctx.lineTo(20, 8);
       ctx.lineTo(24, 0); ctx.lineTo(40, 0);
       ctx.stroke();
+      break;
+
+    case 'NTC':
+    case 'PTC':
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-20, 0);
+      ctx.moveTo(20, 0); ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillStyle = strokeColor + '1f';
+      ctx.beginPath();
+      ctx.rect(-20, -8, 40, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-22, 13); ctx.lineTo(-16, 13); ctx.lineTo(16, -13); ctx.lineTo(22, -13);
+      ctx.stroke();
+      ctx.font = 'bold 8px "JetBrains Mono", monospace';
+      ctx.fillStyle = strokeColor;
+      ctx.fillText(comp.type === 'NTC' ? '-t°' : '+t°', 12, 16);
+      break;
+
+    case 'PPTC':
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-20, 0);
+      ctx.moveTo(20, 0); ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillStyle = strokeColor + '1f';
+      ctx.beginPath();
+      ctx.roundRect(-20, -9, 40, 18, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-20, 0); ctx.lineTo(20, 0);
+      ctx.moveTo(-16, 13); ctx.lineTo(-10, 13); ctx.lineTo(10, -13); ctx.lineTo(17, -13);
+      ctx.stroke();
+      ctx.font = 'bold 7px "JetBrains Mono", monospace';
+      ctx.fillStyle = strokeColor;
+      ctx.fillText('PTC', 6, 16);
       break;
 
     case 'C':
@@ -426,6 +464,9 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     else if (comp.type === 'I') valLabel = `${String(pr.dc || '').replace(/A$/i, '')}A`;
     else if (['D', 'DS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'SUBCKT'].includes(comp.type)) valLabel = pr.model;
     else if (comp.type === 'VREG') valLabel = `${pr.model || '7805'} (${pr.vOut || '5'}V)`;
+    else if (comp.type === 'NTC') valLabel = `${pr.model || 'NTC'} (${pr.r25 || '10k'})`;
+    else if (comp.type === 'PTC') valLabel = `${pr.model || 'PTC'} (${pr.r25 || '1k'} @ ${pr.ts || '80'}°C)`;
+    else if (comp.type === 'PPTC') valLabel = `${pr.model || 'PPTC'} (${pr.ih || '0.75'}A/${pr.it || '1.5'}A)`;
     else if (comp.type === 'DZ') valLabel = `${pr.model} (${pr.bv}V)`;
     else if (comp.type === 'TVS') valLabel = `${pr.model} (±${pr.bv}V)`;
     else if (comp.type === 'SW') valLabel = pr.state === 'CLOSED' ? 'ON' : 'OFF';
@@ -575,8 +616,27 @@ export function renderSchematic() {
 
   for (const pr of APP.probes) {
     const isSelProbe = APP.selectedType === 'probe' && APP.selectedId === pr.id;
+    const b = getProbeBadgeBounds(pr, schemCtx);
+    const dx = b.x - pr.x;
+    const dy = b.y - pr.y;
+    const movedAway = Math.hypot(dx - 6, dy + 22) > 6;
+
     schemCtx.save();
     schemCtx.globalAlpha = pr.visible ? 1 : 0.35;
+
+    if (movedAway) {
+      const cx = Math.max(b.x, Math.min(pr.x, b.x + b.w));
+      const cy = Math.max(b.y, Math.min(pr.y, b.y + b.h));
+      schemCtx.strokeStyle = pr.color;
+      schemCtx.lineWidth = 1;
+      schemCtx.setLineDash([3, 3]);
+      schemCtx.beginPath();
+      schemCtx.moveTo(pr.x, pr.y);
+      schemCtx.lineTo(cx, cy);
+      schemCtx.stroke();
+      schemCtx.setLineDash([]);
+    }
+
     schemCtx.translate(pr.x, pr.y);
     schemCtx.fillStyle = pr.color;
     schemCtx.strokeStyle = isSelProbe ? '#ffffff' : '#06090f';
@@ -587,16 +647,15 @@ export function renderSchematic() {
     schemCtx.stroke();
 
     schemCtx.font = 'bold 10px "JetBrains Mono", monospace';
-    const txt = pr.label || `V(${pr.nodeName})`;
-    const tw = schemCtx.measureText(txt).width + 10;
     schemCtx.fillStyle = 'rgba(11, 14, 20, 0.9)';
-    schemCtx.strokeStyle = pr.color;
+    schemCtx.strokeStyle = isSelProbe ? '#ffffff' : pr.color;
+    schemCtx.lineWidth = isSelProbe ? 1.6 : 1.2;
     schemCtx.beginPath();
-    schemCtx.roundRect(6, -22, tw, 16, 4);
+    schemCtx.roundRect(dx, dy, b.w, b.h, 4);
     schemCtx.fill();
     schemCtx.stroke();
     schemCtx.fillStyle = pr.color;
-    schemCtx.fillText(txt, 11, -11);
+    schemCtx.fillText(b.text, dx + 5, dy + 11);
     schemCtx.restore();
   }
 
@@ -644,6 +703,8 @@ export function renderSchematic() {
 
   schemCtx.restore();
 }
+
+export { getProbeBadgeBounds };
 
 export function getSchematicNoteBounds(note, ctx = schemCtx) {
   const lines = String(note.text || 'Nota').split(/\r?\n/);

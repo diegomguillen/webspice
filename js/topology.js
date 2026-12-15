@@ -4,7 +4,7 @@
 
 import { DisjointSet, pointKey, isPointOnSegment, parseSpiceValue, formatSI } from './utils.js';
 import { APP } from './state.js';
-import { getComponentWorldPins } from './components.js';
+import { getComponentWorldPins, buildThermalPassiveElement } from './components.js';
 
 export function getNodeAtWorldPoint(wx, wy) {
   const k = pointKey(wx, wy);
@@ -15,6 +15,145 @@ export function getNodeAtWorldPoint(wx, wy) {
     }
   }
   return null;
+}
+
+export function computeRubberBandWires({ compId, startPins = [], startWires = [], components = [], probes = [], dx = 0, dy = 0 }) {
+  if (dx === 0 && dy === 0) return startWires.map(w => ({ ...w }));
+
+  const otherPinKeys = new Set();
+  for (const c of components) {
+    if (c.id === compId) continue;
+    for (const p of getComponentWorldPins(c)) {
+      otherPinKeys.add(pointKey(p.x, p.y));
+    }
+  }
+  const startPinKeys = new Set(startPins.map(p => pointKey(p.x, p.y)));
+  const probePoints = probes.filter(p => !p.kind || p.kind === 'V').map(p => ({ x: p.x, y: p.y }));
+
+  const isStrictlyOnSegment = (px, py, w) => {
+    if ((px === w.x1 && py === w.y1) || (px === w.x2 && py === w.y2)) return false;
+    return isPointOnSegment(px, py, w.x1, w.y1, w.x2, w.y2, 0.5);
+  };
+
+  const hasInteriorAnchor = (w) => {
+    for (const pk of otherPinKeys) {
+      const [px, py] = pk.split(',').map(Number);
+      if (isStrictlyOnSegment(px, py, w)) return true;
+    }
+    for (const pk of startPinKeys) {
+      const [px, py] = pk.split(',').map(Number);
+      if (isStrictlyOnSegment(px, py, w)) return true;
+    }
+    for (const wOther of startWires) {
+      if (wOther === w) continue;
+      if (isStrictlyOnSegment(wOther.x1, wOther.y1, w) || isStrictlyOnSegment(wOther.x2, wOther.y2, w)) return true;
+    }
+    for (const pt of probePoints) {
+      if (isStrictlyOnSegment(pt.x, pt.y, w)) return true;
+    }
+    return false;
+  };
+
+  const wires = startWires.map(w => ({ ...w }));
+  const removed = new Set();
+  const shiftedBoth = new Set();
+  const extraWires = [];
+  let seq = 0;
+
+  const addOrthogonalLink = (x1, y1, x2, y2, horizFirst = true) => {
+    if (x1 === x2 && y1 === y2) return;
+    if (x1 === x2 || y1 === y2) {
+      extraWires.push({ id: `w_rb_${Date.now()}_${seq++}`, x1, y1, x2, y2 });
+      return;
+    }
+    if (horizFirst) {
+      extraWires.push({ id: `w_rb_${Date.now()}_${seq++}`, x1, y1, x2, y2: y1 });
+      extraWires.push({ id: `w_rb_${Date.now()}_${seq++}`, x1: x2, y1, x2, y2 });
+    } else {
+      extraWires.push({ id: `w_rb_${Date.now()}_${seq++}`, x1, y1, x2: x1, y2 });
+      extraWires.push({ id: `w_rb_${Date.now()}_${seq++}`, x1, y1: y2, x2, y2 });
+    }
+  };
+
+  for (const sp of startPins) {
+    const px = sp.x;
+    const py = sp.y;
+    const nx = px + dx;
+    const ny = py + dy;
+
+    const endMatches = [];
+    for (let wi = 0; wi < startWires.length; wi++) {
+      const w0 = startWires[wi];
+      if (w0.x1 === px && w0.y1 === py) {
+        endMatches.push({ wi, end: 1, otherX: w0.x2, otherY: w0.y2 });
+      } else if (w0.x2 === px && w0.y2 === py) {
+        endMatches.push({ wi, end: 2, otherX: w0.x1, otherY: w0.y1 });
+      }
+    }
+
+    const teeMatches = startWires.some(w0 => isStrictlyOnSegment(px, py, w0));
+    const pinAbut = otherPinKeys.has(pointKey(px, py));
+
+    if (endMatches.length === 1 && !teeMatches && !pinAbut) {
+      const m = endMatches[0];
+      const w0 = startWires[m.wi];
+      if (startPinKeys.has(pointKey(m.otherX, m.otherY))) {
+        if (!shiftedBoth.has(m.wi)) {
+          wires[m.wi].x1 += dx; wires[m.wi].y1 += dy;
+          wires[m.wi].x2 += dx; wires[m.wi].y2 += dy;
+          shiftedBoth.add(m.wi);
+        }
+        continue;
+      }
+      const isHoriz = w0.y1 === w0.y2;
+      const isVert = w0.x1 === w0.x2;
+      if ((isHoriz || isVert) && !hasInteriorAnchor(w0)) {
+        if (isHoriz) {
+          if (nx === m.otherX) {
+            removed.add(m.wi);
+          } else {
+            if (m.end === 1) wires[m.wi].x1 = nx;
+            else wires[m.wi].x2 = nx;
+          }
+          if (ny !== py) addOrthogonalLink(nx, py, nx, ny, false);
+        } else {
+          if (ny === m.otherY) {
+            removed.add(m.wi);
+          } else {
+            if (m.end === 1) wires[m.wi].y1 = ny;
+            else wires[m.wi].y2 = ny;
+          }
+          if (nx !== px) addOrthogonalLink(px, ny, nx, ny, true);
+        }
+      } else {
+        addOrthogonalLink(px, py, nx, ny, isHoriz || !isVert);
+      }
+    } else if (endMatches.length > 0 || teeMatches || pinAbut) {
+      addOrthogonalLink(px, py, nx, ny, true);
+    }
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (let wi = 0; wi < wires.length; wi++) {
+    if (removed.has(wi)) continue;
+    const w = wires[wi];
+    if (w.x1 === w.x2 && w.y1 === w.y2) continue;
+    const kA = `${w.x1},${w.y1}|${w.x2},${w.y2}`;
+    const kB = `${w.x2},${w.y2}|${w.x1},${w.y1}`;
+    if (seen.has(kA) || seen.has(kB)) continue;
+    seen.add(kA);
+    out.push(w);
+  }
+  for (const w of extraWires) {
+    if (w.x1 === w.x2 && w.y1 === w.y2) continue;
+    const kA = `${w.x1},${w.y1}|${w.x2},${w.y2}`;
+    const kB = `${w.x2},${w.y2}|${w.x1},${w.y1}`;
+    if (seen.has(kA) || seen.has(kB)) continue;
+    seen.add(kA);
+    out.push(w);
+  }
+  return out;
 }
 
 export function updateNodeListSummary() {
@@ -174,6 +313,11 @@ export function updateTopologyAndNetlist() {
     } else if (c.type === 'SW') {
       const rVal = p.state === 'CLOSED' ? (p.rOn || '0.01') : (p.rOff || '100Meg');
       lines.push(`R_${c.name} ${n[0]} ${n[1]} ${rVal} ; Switch ${p.state}`);
+    } else if (c.type === 'NTC' || c.type === 'PTC') {
+      lines.push(`${spiceCardName('R', c.name)} ${n[0]} ${n[1]} ${p.model || (c.type === 'NTC' ? 'NTC_10K_3950' : 'PTC_1K_80C')}`);
+    } else if (c.type === 'PPTC') {
+      const rm = p.rMode && p.rMode !== 'NOM' ? ` RMODE=${p.rMode}` : '';
+      lines.push(`${spiceCardName('R', c.name)} ${n[0]} ${n[1]} ${p.model || '0ZCF0075FF2C'}${rm}`);
     } else if (c.type === 'SUBCKT' && p.model) {
       lines.push(`${spiceSubcktName(c.name)} ${n.join(' ')} ${p.model}`);
     }
@@ -181,7 +325,7 @@ export function updateTopologyAndNetlist() {
 
   const usedModels = new Set();
   for (const c of APP.components) {
-    if (['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'VREG', 'SUBCKT'].includes(c.type) && c.props?.model) {
+    if (['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'VREG', 'NTC', 'PTC', 'PPTC', 'SUBCKT'].includes(c.type) && c.props?.model) {
       usedModels.add(c.props.model);
     }
   }
@@ -214,6 +358,15 @@ export function updateTopologyAndNetlist() {
         } else if (compSample?.type === 'VREG') {
           const cp = compSample.props;
           lines.push(`.MODEL ${mName} VREG(VOUT=${cp.vOut || '5.0'} VDROP=${cp.vDrop || '2.0'} ROUT=${cp.rOut || '5m'} IQ=${cp.iq || '3.2m'} PSRR=${cp.psrrDb || '83'} FPSRR=${cp.fPsrr || '1k'} IPEAK=${cp.iPeak || '2.2'} ISC=${cp.iSc || '0.6'} TCVO=${cp.tcVo || '-0.3m'} TJMAX=${cp.tjMax || '150'} TSHUTDOWN=${cp.thermalShutdown !== false ? 1 : 0})`);
+        } else if (compSample?.type === 'NTC') {
+          const cp = compSample.props;
+          lines.push(`.MODEL ${mName} NTC(R25=${cp.r25 || '10k'} BETA=${cp.beta || '3950'} RTHJA=${cp.rthJa || '150'} TAUTH=${cp.tauTh || '1.5'})`);
+        } else if (compSample?.type === 'PTC') {
+          const cp = compSample.props;
+          lines.push(`.MODEL ${mName} PTC(R25=${cp.r25 || '1k'} TS=${cp.ts || '80'} KS=${cp.ks || '0.18'} RMAX=${cp.rMax || '1Meg'} RTHJA=${cp.rthJa || '120'} TAUTH=${cp.tauTh || '1.5'})`);
+        } else if (compSample?.type === 'PPTC') {
+          const cp = compSample.props;
+          lines.push(`.MODEL ${mName} PPTC(IH=${cp.ih || '0.75'} IT=${cp.it || '1.5'} VMAX=${cp.vMax || '33'} PD=${cp.pd || '1.5'} RMIN=${cp.rMin || '0.18'} R1MAX=${cp.r1Max || '1.0'} ITEST=${cp.iTest || '8.0'} TTRIPTEST=${cp.tTripTest || '0.3'} PEXP=${cp.pExp || '2.0'} TTRIP=${cp.tTrip || '125'} DERATE85=${cp.derate85 || '0.43'} RTHJA=${cp.rthJa || '68'})`);
         }
       }
     });
@@ -444,6 +597,8 @@ export function buildCircuitElementsFromSchematic() {
         iq: 5e-4,
         vPrev: 0
       });
+    } else if (c.type === 'NTC' || c.type === 'PTC' || c.type === 'PPTC') {
+      elements.push(buildThermalPassiveElement(c.type, c.name, nodes[0], nodes[1], p, parseSpiceValue));
     } else if (c.type === 'VREG') {
       const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
       elements.push({

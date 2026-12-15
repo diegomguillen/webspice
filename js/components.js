@@ -8,6 +8,7 @@ import { APP } from './state.js';
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
   NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40,
+  NTC: 150, PTC: 120, PPTC: 68,
   V: 0, V1P: 0, I: 0, C: 45
 };
 
@@ -17,6 +18,7 @@ export const PACKAGE_THERMAL_PRESETS = {
   SMD_0603: { label: 'SMD 0603 (250 °C/W)', rthJa: 250, tauTh: 1.0 },
   SMD_0805: { label: 'SMD 0805 (180 °C/W)', rthJa: 180, tauTh: 2.0 },
   SMD_1206: { label: 'SMD 1206 (120 °C/W)', rthJa: 120, tauTh: 3.5 },
+  SMD_2920: { label: 'SMD 2920 PPTC / 0ZCF (68 °C/W)', rthJa: 68, tauTh: 12 },
   SOD_123: { label: 'SOD-123 (220 °C/W)', rthJa: 220, tauTh: 2.5 },
   SOT_23: { label: 'SOT-23 (200 °C/W)', rthJa: 200, tauTh: 3.0 },
   SMA: { label: 'SMA / DO-214AC (95 °C/W)', rthJa: 95, tauTh: 10 },
@@ -158,6 +160,38 @@ export const COMPONENT_DEFS = {
       { name: 'S2', x: 40, y: 20 }
     ],
     defaultProps: { model: 'XFMR_1_1', lp: '10m', ls: '10m', k: '0.995', rp: '0.5', rs: '0.5' }
+  },
+  NTC: {
+    label: 'Termistor NTC',
+    short: 'NTC',
+    prefix: 'RT',
+    category: 'Pasivos',
+    color: '#38bdf8',
+    pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
+    defaultProps: { model: 'NTC_10K_3950', r25: '10k', beta: '3950', rthJa: '150', tauTh: '1.5' }
+  },
+  PTC: {
+    label: 'Termistor PTC',
+    short: 'PTC',
+    prefix: 'RT',
+    category: 'Pasivos',
+    color: '#fb923c',
+    pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
+    defaultProps: { model: 'PTC_1K_80C', r25: '1k', ts: '80', ks: '0.18', rMax: '1Meg', rthJa: '120', tauTh: '1.5' }
+  },
+  PPTC: {
+    label: 'Fusible PTC (PPTC)',
+    short: 'PPTC',
+    prefix: 'F',
+    category: 'Pasivos',
+    color: '#facc15',
+    pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
+    defaultProps: {
+      model: '0ZCF0075FF2C', ih: '0.75', it: '1.50', vMax: '33', pd: '1.5',
+      rMin: '0.180', r1Max: '1.000', rMode: 'NOM',
+      iTest: '8.0', tTripTest: '0.3', pExp: '2.0', tTrip: '125', derate85: '0.43',
+      rthJa: '68', tauTh: ''
+    }
   },
   D: {
     label: 'Diodo Rectificador',
@@ -458,4 +492,125 @@ export const DEFAULT_SPICE_LIBRARY = `* Librería Estándar WebSPICE (.MODEL)
 .MODEL MC7818C VREG(VOUT=18.0 VDROP=2.0 ROUT=10m IQ=3.5m PSRR=57 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-1.5m TJMAX=150)
 .MODEL MC7824C VREG(VOUT=24.0 VDROP=2.0 ROUT=12m IQ=3.6m PSRR=54 FPSRR=1k IPEAK=2.2 ISC=0.2 TCVO=-2.0m TJMAX=150)
 .MODEL LM1117_3V3 VREG(VOUT=3.3 VDROP=1.2 ROUT=15m IQ=5m PSRR=75 FPSRR=1k IPEAK=1.2 ISC=0.8 TCVO=-0.2m TJMAX=150)
-.MODEL LD2980_5V VREG(VOUT=5.0 VDROP=0.12 ROUT=0.35 IQ=0.5m PSRR=63 FPSRR=1k IPEAK=0.15 ISC=0.10 TCVO=-0.3m TJMAX=150)`;
+.MODEL LD2980_5V VREG(VOUT=5.0 VDROP=0.12 ROUT=0.35 IQ=0.5m PSRR=63 FPSRR=1k IPEAK=0.15 ISC=0.10 TCVO=-0.3m TJMAX=150)
+
+* Termistores NTC y PTC (Curva R-T + Autocalentamiento Electro-Térmico)
+.MODEL NTC_10K_3950 NTC(R25=10k BETA=3950 RTHJA=150 TAUTH=1.5)
+.MODEL NTC_100K_3950 NTC(R25=100k BETA=3950 RTHJA=180 TAUTH=1.5)
+.MODEL NTC_5D15_INRUSH NTC(R25=5 BETA=2800 RTHJA=45 TAUTH=0.8)
+.MODEL PTC_1K_80C PTC(R25=1k TS=80 KS=0.18 RMAX=1Meg RTHJA=120 TAUTH=1.5)
+.MODEL PTC_100R_110C PTC(R25=100 TS=110 KS=0.22 RMAX=500k RTHJA=90 TAUTH=1.0)
+
+* Fusibles Rearmables PTC / PPTC (Bel Fuse 0ZCF Series @ 23°C)
+.MODEL 0ZCF0030FF2C PPTC(IH=0.30 IT=0.60 VMAX=60 PD=1.5 RMIN=1.000 R1MAX=4.800 ITEST=1.5 TTRIPTEST=3.0 PEXP=2.0 TTRIP=125 DERATE85=0.30 RTHJA=68)
+.MODEL 0ZCF0050FF2C PPTC(IH=0.50 IT=1.00 VMAX=60 PD=1.5 RMIN=0.300 R1MAX=1.400 ITEST=2.5 TTRIPTEST=4.0 PEXP=2.0 TTRIP=125 DERATE85=0.30 RTHJA=68)
+.MODEL 0ZCF0075FF2C PPTC(IH=0.75 IT=1.50 VMAX=33 PD=1.5 RMIN=0.180 R1MAX=1.000 ITEST=8.0 TTRIPTEST=0.3 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+.MODEL 0ZCF0110FF2C PPTC(IH=1.10 IT=2.20 VMAX=33 PD=1.5 RMIN=0.090 R1MAX=0.410 ITEST=8.0 TTRIPTEST=0.5 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+.MODEL 0ZCF0150FF2C PPTC(IH=1.50 IT=3.00 VMAX=33 PD=1.5 RMIN=0.050 R1MAX=0.230 ITEST=8.0 TTRIPTEST=2.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+.MODEL 0ZCF0200FF2C PPTC(IH=2.00 IT=4.00 VMAX=16 PD=1.5 RMIN=0.035 R1MAX=0.120 ITEST=8.0 TTRIPTEST=4.5 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+.MODEL 0ZCF0300AF2C PPTC(IH=3.00 IT=5.20 VMAX=15 PD=1.5 RMIN=0.010 R1MAX=0.048 ITEST=8.0 TTRIPTEST=20.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+.MODEL 0ZCF0500FF2A PPTC(IH=5.00 IT=10.00 VMAX=16 PD=1.5 RMIN=0.005 R1MAX=0.025 ITEST=20.0 TTRIPTEST=5.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)`;
+
+export function evalNtcResistance(el, tempC = 27) {
+  const tK = Math.max(50, (Number.isFinite(tempC) ? tempC : 27) + 273.15);
+  const r25 = Math.max(1e-3, el.r25 || 10000);
+  const beta = Number.isFinite(el.beta) ? el.beta : 3950;
+  const arg = Math.max(-35, Math.min(35, beta * (1 / tK - 1 / 298.15)));
+  return Math.max(1e-3, Math.min(1e9, r25 * Math.exp(arg)));
+}
+
+export function evalPtcResistance(el, tempC = 27) {
+  const r25 = Math.max(1e-3, el.r25 || 1000);
+  const rMax = Math.max(r25 * 2, el.rMax || 1e6);
+  const ts = Number.isFinite(el.ts) ? el.ts : 80;
+  const ks = Math.max(0.01, Math.min(2.0, el.ks || 0.18));
+  const tC = Number.isFinite(tempC) ? tempC : 27;
+  const sig = 1 / (1 + Math.exp(Math.max(-40, Math.min(40, -ks * (tC - ts)))));
+  return Math.max(1e-3, Math.min(1e9, Math.exp(Math.log(r25) + sig * Math.log(rMax / r25))));
+}
+
+export function computePptcColdResistance(el) {
+  const rMin = Math.max(1e-4, el.rMin || 0.18);
+  const r1Max = Math.max(rMin, el.r1Max || 1.0);
+  const mode = String(el.rMode || 'NOM').toUpperCase();
+  if (mode === 'RMIN') return rMin;
+  if (mode === 'R1MAX') return r1Max;
+  return 0.5 * (rMin + r1Max);
+}
+
+export function computePptcDeratingFactor(el, ambientTempC = 27) {
+  const tAmb = Number.isFinite(ambientTempC) ? ambientTempC : 27;
+  const d85 = Math.max(0.05, Math.min(0.95, Number.isFinite(el.derate85) ? el.derate85 : 0.43));
+  const slope = (1 - d85) / (85 - 23);
+  return Math.max(0.05, Math.min(2.5, 1 - slope * (tAmb - 23)));
+}
+
+export function computePptcTauTh(el) {
+  if (Number.isFinite(el.tauTh) && el.tauTh > 0) return el.tauTh;
+  const ih = Math.max(1e-3, el.ih || 0.75);
+  const it = Math.max(ih * 1.05, el.it || ih * 2);
+  const iTrig = 0.5 * (ih + it);
+  const iTest = Math.max(iTrig * 1.15, el.iTest || it * 2);
+  const tTest = Math.max(1e-4, el.tTripTest || 0.3);
+  const pExp = Math.max(1.2, Math.min(4.0, el.pExp || 2.0));
+  const ratio = Math.pow(iTest / iTrig, pExp);
+  const tau = tTest / Math.log(ratio / (ratio - 1));
+  return Math.max(1e-3, Math.min(500, tau));
+}
+
+export function buildThermalPassiveElement(type, name, n1, n2, raw = {}, parseNumFn = val => parseFloat(val)) {
+  const getNum = (upperKey, lowerKey, fb) => {
+    const v = raw[upperKey] ?? raw[lowerKey];
+    if (v === undefined || v === '') return fb;
+    const x = parseNumFn(v);
+    return Number.isFinite(x) ? x : fb;
+  };
+  if (type === 'NTC') {
+    return {
+      type: 'NTC', name, n1, n2,
+      r25: Math.max(1e-3, getNum('R25', 'r25', 10000)),
+      beta: Math.max(100, getNum('BETA', 'beta', 3950)),
+      rthJa: Math.max(0, getNum('RTHJA', 'rthJa', DEFAULT_RTH_JA.NTC)),
+      tauTh: Math.max(0, getNum('TAUTH', 'tauTh', 1.5)),
+      tJunction: 27
+    };
+  }
+  if (type === 'PTC') {
+    const r25 = Math.max(1e-3, getNum('R25', 'r25', 1000));
+    return {
+      type: 'PTC', name, n1, n2,
+      r25,
+      ts: getNum('TS', 'ts', 80),
+      ks: Math.max(0.01, getNum('KS', 'ks', 0.18)),
+      rMax: Math.max(r25 * 2, getNum('RMAX', 'rMax', 1e6)),
+      rthJa: Math.max(0, getNum('RTHJA', 'rthJa', DEFAULT_RTH_JA.PTC)),
+      tauTh: Math.max(0, getNum('TAUTH', 'tauTh', 1.5)),
+      tJunction: 27
+    };
+  }
+  const ih = Math.max(1e-3, getNum('IH', 'ih', 0.75));
+  const it = Math.max(ih * 1.05, getNum('IT', 'it', ih * 2));
+  const rMin = Math.max(1e-4, getNum('RMIN', 'rMin', 0.18));
+  const r1Max = Math.max(rMin, getNum('R1MAX', 'r1Max', 1.0));
+  const tauRaw = raw.TAUTH ?? raw.tauTh;
+  const tauParsed = (tauRaw !== undefined && tauRaw !== '') ? parseNumFn(tauRaw) : NaN;
+  return {
+    type: 'PPTC', name, n1, n2,
+    ih, it,
+    vMax: Math.max(1, getNum('VMAX', 'vMax', 33)),
+    pd: Math.max(0.05, getNum('PD', 'pd', 1.5)),
+    rMin, r1Max,
+    rMode: String(raw.RMODE ?? raw.rMode ?? 'NOM').toUpperCase(),
+    iTest: Math.max(it * 1.05, getNum('ITEST', 'iTest', Math.max(it * 2, 8.0))),
+    tTripTest: Math.max(1e-4, getNum('TTRIPTEST', 'tTripTest', 0.3)),
+    pExp: Math.max(1.2, Math.min(4.0, getNum('PEXP', 'pExp', 2.0))),
+    tTrip: Math.max(50, getNum('TTRIP', 'tTrip', 125)),
+    derate85: Math.max(0.05, Math.min(0.95, getNum('DERATE85', 'derate85', 0.43))),
+    rthJa: Math.max(0, getNum('RTHJA', 'rthJa', DEFAULT_RTH_JA.PPTC)),
+    tauTh: Number.isFinite(tauParsed) && tauParsed > 0 ? tauParsed : null,
+    tJunction: 27,
+    theta: 0,
+    tripped: false,
+    rEff: 0.5 * (rMin + r1Max)
+  };
+}

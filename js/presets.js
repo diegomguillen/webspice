@@ -425,5 +425,66 @@ export const PRESET_CIRCUITS = {
       { id: 'p2', x: -20, y: -120, kind: 'I', unit: 'A', traceKey: 'I(L1)', nodeName: 'L1', compName: 'L1', color: '#f59e0b', label: 'I(L1)', visible: true },
       { id: 'p3', x: 80, y: -100, kind: 'I', unit: 'A', traceKey: 'I(D1)', nodeName: 'D1', compName: 'D1', color: '#10b981', label: 'I(D1)', visible: true }
     ]
+  },
+
+  pptc_overload_protection: {
+    simType: 'TRAN',
+    tranStop: '1.0',
+    tranStep: '5m',
+    components: [
+      { id: 'c1', type: 'V', name: 'V1', x: -160, y: 0, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c2', type: 'PPTC', name: 'F1', x: -60, y: -40, rotation: 0, props: { model: '0ZCF0075FF2C', ih: '0.75', it: '1.50', vMax: '33', pd: '1.5', rMin: '0.180', r1Max: '1.000', rMode: 'NOM', iTest: '8.0', tTripTest: '0.3', pExp: '2.0', tTrip: '125', derate85: '0.43', rthJa: '68', tauTh: '' } },
+      { id: 'c3', type: 'R', name: 'Rload', x: 0, y: 0, rotation: 90, props: { value: '22' } },
+      { id: 'c4', type: 'SW', name: 'S_Falta', x: 60, y: -40, rotation: 0, props: { state: 'CLOSED', rOn: '0.01', rOff: '100Meg' } },
+      { id: 'c5', type: 'R', name: 'Rshort', x: 100, y: 0, rotation: 90, props: { value: '0.95' } },
+      { id: 'c6', type: 'GND', name: 'GND', x: -160, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 0, y: 60, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND', x: 100, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -160, y1: -40, x2: -100, y2: -40 },
+      { id: 'w2', x1: -20, y1: -40, x2: 20, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: 0, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#00e5ff', label: 'V_Carga', visible: true },
+      { id: 'p2', x: -60, y: -40, kind: 'I', unit: 'A', traceKey: 'I(F1)', nodeName: 'F1', compName: 'F1', color: '#f59e0b', label: 'I(F1)', visible: true },
+      { id: 'p3', x: -60, y: -40, kind: 'P', unit: 'W', traceKey: 'P(F1)', nodeName: 'F1', compName: 'F1', color: '#a855f7', label: 'P(F1)', visible: false },
+      { id: 'p4', x: -60, y: -40, kind: 'T', unit: '°C', traceKey: 'T(F1)', nodeName: 'F1', compName: 'F1', color: '#ef4444', label: 'T(F1)', visible: false }
+    ]
+  },
+
+  mcu_gpio_esd: {
+    simType: 'TRAN',
+    tranStop: '25u',
+    tranStep: '100n',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'V_ESD', x: -240, y: 0, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '0', pulseV1: '0', pulseV2: '500', pulseFreq: '10k', pulseDuty: '5' } },
+      { id: 'c2', type: 'R', name: 'R_esd', x: -160, y: -40, rotation: 0, props: { value: '330' } },
+      { id: 'c3', type: 'TVS', name: 'D_TVS', x: -80, y: 0, rotation: 90, props: { model: 'SMBJ5.0CA', dir: 'BI', is: '10f', n: '1.2', bv: '5.0', ibv: '1m', rs: '0.06' } },
+      { id: 'c4', type: 'R', name: 'R_ser', x: 0, y: -40, rotation: 0, props: { value: '1k' } },
+      { id: 'c5', type: 'DS', name: 'D_hi', x: 80, y: -80, rotation: -90, props: { model: 'BAT54', is: '9.5u', n: '1.05', bv: '30', rs: '0.85' } },
+      { id: 'c6', type: 'DS', name: 'D_lo', x: 80, y: 0, rotation: -90, props: { model: 'BAT54', is: '9.5u', n: '1.05', bv: '30', rs: '0.85' } },
+      { id: 'c7', type: 'C', name: 'C_esd', x: 140, y: 0, rotation: 90, props: { value: '1n', esr: '0.1' } },
+      { id: 'c8', type: 'R', name: 'R_gpio', x: 200, y: 0, rotation: 90, props: { value: '100k' } },
+      { id: 'c9', type: 'V', name: 'VDD_3V3', x: 260, y: -80, rotation: 0, props: { wave: 'DC', dc: '3.3', acMag: '0' } },
+      { id: 'c10', type: 'GND', name: 'GND', x: -240, y: 60, rotation: 0, props: {} },
+      { id: 'c11', type: 'GND', name: 'GND', x: -80, y: 60, rotation: 0, props: {} },
+      { id: 'c12', type: 'GND', name: 'GND', x: 80, y: 60, rotation: 0, props: {} },
+      { id: 'c13', type: 'GND', name: 'GND', x: 140, y: 60, rotation: 0, props: {} },
+      { id: 'c14', type: 'GND', name: 'GND', x: 200, y: 60, rotation: 0, props: {} },
+      { id: 'c15', type: 'GND', name: 'GND', x: 260, y: -20, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -240, y1: -40, x2: -200, y2: -40 },
+      { id: 'w2', x1: -120, y1: -40, x2: -40, y2: -40 },
+      { id: 'w3', x1: 40, y1: -40, x2: 200, y2: -40 },
+      { id: 'w4', x1: 80, y1: -120, x2: 260, y2: -120 }
+    ],
+    probes: [
+      { id: 'p1', x: -220, y: -40, kind: 'V', unit: 'V', nodeName: 'N001', color: '#38bdf8', label: 'V_ESD_500V', labelDx: -10, labelDy: -30, visible: false },
+      { id: 'p2', x: -80, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#f43f5e', label: 'V_TVS', labelDx: -20, labelDy: -30, visible: true },
+      { id: 'p3', x: 200, y: -40, kind: 'V', unit: 'V', nodeName: 'N003', color: '#10b981', label: 'V_GPIO_MCU', labelDx: 6, labelDy: -26, visible: true },
+      { id: 'p4', x: -80, y: 0, kind: 'I', unit: 'A', traceKey: 'I(D_TVS)', nodeName: 'D_TVS', compName: 'D_TVS', color: '#f59e0b', label: 'I(D_TVS)', labelDx: -64, labelDy: 6, visible: true }
+    ]
   }
 };

@@ -388,3 +388,35 @@ test('Preset current_sense_lm358 simula sensado de corriente low-side con shunt 
   assert.ok(Math.abs(Math.max(...vOut) - 2.04) < 0.08, `Vout pico esperado ~2.04V, obtenido ${Math.max(...vOut)}`);
   assert.ok(Math.min(...vOut) >= 0 && Math.min(...vOut) < 0.06, `Vout mínimo esperado ~0.02V, obtenido ${Math.min(...vOut)}`);
 });
+
+test('Preset mcu_gpio_esd protege GPIO 3.3V ante descarga ESD de 500V con TVS + Rserie + BAT54', () => {
+  const lib = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
+  APP.spiceModels = lib.models;
+  APP.spiceSubckts = lib.subckts;
+  const preset = PRESET_CIRCUITS.mcu_gpio_esd;
+  assert.ok(preset, 'Falta preset mcu_gpio_esd');
+  APP.components = JSON.parse(JSON.stringify(preset.components));
+  APP.wires = JSON.parse(JSON.stringify(preset.wires));
+  APP.probes = JSON.parse(JSON.stringify(preset.probes));
+  updateTopologyAndNetlist();
+  const circuit = buildCircuitElementsFromSchematic();
+  const res = runCircuitAnalysis(circuit, {
+    simType: preset.simType,
+    tranStep: preset.tranStep,
+    tranStop: preset.tranStop,
+    ambientTempC: 27
+  });
+  assert.equal(res.nonConvergedCount, 0);
+
+  const rEsdEl = circuit.elements.find(e => e.name === 'R_esd');
+  const rGpioEl = circuit.elements.find(e => e.name === 'R_gpio');
+  const vInMax = Math.max(...res.simResult.traces[circuit.nodeNames[rEsdEl.n1]]);
+  const vTvsMax = Math.max(...res.simResult.traces[circuit.nodeNames[rEsdEl.n2]]);
+  const vGpioMax = Math.max(...res.simResult.traces[circuit.nodeNames[rGpioEl.n1]]);
+  const iTvsMax = Math.max(...res.simResult.traces['I(D_TVS)'].map(Math.abs));
+
+  assert.ok(vInMax > 490, `Pulso ESD entrada esperado ~500V, obtuvo ${vInMax}`);
+  assert.ok(vTvsMax > 4.9 && vTvsMax < 5.6, `TVS SMBJ5.0CA debe clampar ~5.2V, obtuvo ${vTvsMax}`);
+  assert.ok(vGpioMax > 3.35 && vGpioMax < 3.7, `Pin GPIO con R_ser+BAT54 debe quedar limitado a <3.7V, obtuvo ${vGpioMax}`);
+  assert.ok(iTvsMax > 1.3 && iTvsMax < 1.6, `Corriente pico por D_TVS esperada ~1.5A, obtuvo ${iTvsMax}`);
+});
