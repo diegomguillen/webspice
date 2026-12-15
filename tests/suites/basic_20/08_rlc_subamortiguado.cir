@@ -1,0 +1,8 @@
+* 08_rlc_subamortiguado.cir - Circuito RLC serie subamortiguado (Analisis TRAN)
+* Validacion: Frecuencia amortiguada wd y amortiguamiento numerico
+Vin in 0 PULSE(0 5 0 1n 1n 20m 40m)
+R1 in n1 10
+L1 n1 out 10m
+C1 out 0 1u
+.TRAN 5u 5m
+.END

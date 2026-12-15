@@ -1,0 +1,10 @@
+* 30_barrido_parametrico_step.cir - Barrido parametrico con .PARAM y .STEP (Analisis AC)
+* Validacion: Evaluacion de familias de curvas variando Rload
+.PARAM Rload_val = 1k
+Vin in 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+RL out 0 {Rload_val}
+.STEP PARAM Rload_val LIST 1k 10k 100k
+.AC DEC 20 10 100k
+.END

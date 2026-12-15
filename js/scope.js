@@ -1,0 +1,345 @@
+// ============================================================================
+// OSCILOSCOPIO DIGITAL VIRTUAL, DIAGRAMA DE BODE Y TELEMETRÍA
+// ============================================================================
+
+import { formatSI } from './utils.js';
+import { APP } from './state.js';
+
+export const scopeCanvas = document.getElementById('scopeCanvas');
+export const scopeCtx = scopeCanvas.getContext('2d');
+
+export function renderOscilloscope() {
+  const rect = scopeCanvas.getBoundingClientRect();
+  const w = rect.width;
+  const h = rect.height;
+  scopeCtx.clearRect(0, 0, w, h);
+
+  const overlay = document.getElementById('scopeEmptyOverlay');
+  const activeProbes = APP.probes.filter(p => p.visible);
+
+  if (!APP.simResult || activeProbes.length === 0) {
+    overlay.classList.remove('hidden');
+    document.getElementById('channelStatsList').innerHTML = '';
+    return;
+  }
+  overlay.classList.add('hidden');
+
+  const padL = 52;
+  const padR = 18;
+  const padT = 16;
+  const padB = 26;
+  const plotW = Math.max(40, w - padL - padR);
+  const plotH = Math.max(40, h - padT - padB);
+
+  scopeCtx.strokeStyle = 'rgba(56, 72, 105, 0.35)';
+  scopeCtx.lineWidth = 1;
+  scopeCtx.beginPath();
+  for (let i = 0; i <= 10; i++) {
+    const gx = padL + (plotW * i) / 10;
+    scopeCtx.moveTo(gx, padT);
+    scopeCtx.lineTo(gx, padT + plotH);
+  }
+  for (let j = 0; j <= 8; j++) {
+    const gy = padT + (plotH * j) / 8;
+    scopeCtx.moveTo(padL, gy);
+    scopeCtx.lineTo(padL + plotW, gy);
+  }
+  scopeCtx.stroke();
+
+  const xArr = APP.simResult.xAxis;
+  const isAC = APP.simResult.type === 'AC';
+  const isLogX = isAC;
+  const xStartFrac = Math.max(0, Math.min(0.99, APP.scope.xStartFrac ?? 0));
+  const xEndFrac = Math.max(xStartFrac + 0.01, Math.min(1, APP.scope.xEndFrac ?? 1));
+  const iStart = xArr.length > 1 ? Math.floor(xStartFrac * (xArr.length - 1)) : 0;
+  const iEnd = xArr.length > 1 ? Math.max(iStart + 1, Math.ceil(xEndFrac * (xArr.length - 1))) : 0;
+
+  const getTraceKey = pr => pr.traceKey || pr.nodeName;
+  const getProbeUnit = pr => pr.unit || (pr.kind === 'I' ? 'A' : pr.kind === 'P' ? 'W' : pr.kind === 'T' ? '°C' : 'V');
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const pr of activeProbes) {
+    const arr = APP.simResult.traces[getTraceKey(pr)];
+    if (!arr) continue;
+    for (let i = iStart; i <= iEnd && i < arr.length; i++) {
+      const v = arr[i];
+      if (isFinite(v)) {
+        if (v < yMin) yMin = v;
+        if (v > yMax) yMax = v;
+      }
+    }
+  }
+  if (!isFinite(yMin) || !isFinite(yMax)) { yMin = -1; yMax = 1; }
+  if (Math.abs(yMax - yMin) < 1e-9) {
+    yMin -= 1;
+    yMax += 1;
+  } else {
+    const margin = (yMax - yMin) * 0.12;
+    yMin -= margin;
+    yMax += margin;
+  }
+
+  const mapX = idx => {
+    if (xArr.length <= 1) return padL;
+    if (isLogX) {
+      const lMin = Math.log10(xArr[iStart]);
+      const lMax = Math.log10(xArr[iEnd]);
+      const frac = (Math.log10(xArr[idx]) - lMin) / (lMax - lMin || 1);
+      return padL + frac * plotW;
+    }
+    return padL + ((idx - iStart) / ((iEnd - iStart) || 1)) * plotW;
+  };
+
+  const mapY = val => padT + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+
+  if (yMin < 0 && yMax > 0) {
+    const y0 = mapY(0);
+    scopeCtx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    scopeCtx.setLineDash([4, 4]);
+    scopeCtx.beginPath();
+    scopeCtx.moveTo(padL, y0);
+    scopeCtx.lineTo(padL + plotW, y0);
+    scopeCtx.stroke();
+    scopeCtx.setLineDash([]);
+  }
+
+  scopeCtx.fillStyle = '#94a3b8';
+  scopeCtx.font = '10px "JetBrains Mono", monospace';
+  for (let j = 0; j <= 4; j++) {
+    const frac = j / 4;
+    const val = yMax - frac * (yMax - yMin);
+    const py = padT + frac * plotH;
+    scopeCtx.fillText(isAC ? `${val.toFixed(1)}` : formatSI(val, '', 2), 4, py + 3);
+  }
+  for (let i = 0; i <= 5; i++) {
+    const idx = Math.round(iStart + (i / 5) * (iEnd - iStart));
+    const px = mapX(idx);
+    scopeCtx.fillText(formatSI(xArr[idx], APP.simResult.xUnit, 1), px - 14, padT + plotH + 15);
+  }
+
+  scopeCtx.save();
+  scopeCtx.beginPath();
+  scopeCtx.rect(padL, padT, plotW, plotH);
+  scopeCtx.clip();
+  for (const pr of activeProbes) {
+    const tKey = getTraceKey(pr);
+    const arr = APP.simResult.traces[tKey];
+    if (!arr || arr.length === 0) continue;
+    scopeCtx.strokeStyle = pr.color;
+    scopeCtx.lineWidth = 2;
+    scopeCtx.beginPath();
+    for (let i = iStart; i <= iEnd && i < arr.length; i++) {
+      const px = mapX(i);
+      const py = mapY(arr[i]);
+      if (i === iStart) scopeCtx.moveTo(px, py);
+      else scopeCtx.lineTo(px, py);
+    }
+    scopeCtx.stroke();
+
+    if (isAC && APP.simResult.phases?.[tKey]) {
+      const phArr = APP.simResult.phases[tKey];
+      scopeCtx.strokeStyle = pr.color + '88';
+      scopeCtx.setLineDash([3, 3]);
+      scopeCtx.lineWidth = 1.3;
+      scopeCtx.beginPath();
+      for (let i = iStart; i <= iEnd && i < phArr.length; i++) {
+        const ph = phArr[i];
+        const px = mapX(i);
+        const py = padT + plotH - ((ph + 180) / 360) * plotH;
+        if (i === iStart || Math.abs(ph - phArr[i - 1]) > 180) scopeCtx.moveTo(px, py);
+        else scopeCtx.lineTo(px, py);
+      }
+      scopeCtx.stroke();
+      scopeCtx.setLineDash([]);
+    }
+  }
+  scopeCtx.restore();
+
+  if (isAC) {
+    scopeCtx.fillStyle = 'rgba(148, 163, 184, 0.7)';
+    scopeCtx.font = '9px "JetBrains Mono", monospace';
+    scopeCtx.fillText('+180°', padL + plotW - 30, padT + 10);
+    scopeCtx.fillText('-180°', padL + plotW - 30, padT + plotH - 4);
+  }
+
+  const showCursors = document.getElementById('chkCursors').checked;
+  const idx1 = Math.max(0, Math.min(xArr.length - 1, Math.round(iStart + APP.scope.cursor1 * (iEnd - iStart))));
+  const idx2 = Math.max(0, Math.min(xArr.length - 1, Math.round(iStart + APP.scope.cursor2 * (iEnd - iStart))));
+
+  if (showCursors && xArr.length > 1) {
+    const cx1 = padL + APP.scope.cursor1 * plotW;
+    const cx2 = padL + APP.scope.cursor2 * plotW;
+
+    [
+      { x: cx1, label: 'C1', color: '#f59e0b' },
+      { x: cx2, label: 'C2', color: '#38bdf8' }
+    ].forEach(c => {
+      scopeCtx.strokeStyle = c.color;
+      scopeCtx.lineWidth = 1.4;
+      scopeCtx.setLineDash([4, 3]);
+      scopeCtx.beginPath();
+      scopeCtx.moveTo(c.x, padT);
+      scopeCtx.lineTo(c.x, padT + plotH);
+      scopeCtx.stroke();
+      scopeCtx.setLineDash([]);
+
+      scopeCtx.fillStyle = c.color;
+      scopeCtx.fillRect(c.x - 10, padT, 20, 13);
+      scopeCtx.fillStyle = '#06090f';
+      scopeCtx.font = 'bold 9px "JetBrains Mono", monospace';
+      scopeCtx.fillText(c.label, c.x - 6, padT + 10);
+    });
+  }
+
+  // Etiqueta flotante al pasar el cursor sobre una traza del osciloscopio
+  if (APP.scope.hoverFrac !== null && APP.scope.hoverFrac !== undefined && xArr.length > 0) {
+    let hIdx = iStart;
+    if (xArr.length > 1) {
+      if (isLogX) {
+        const lMin = Math.log10(xArr[iStart]);
+        const lMax = Math.log10(xArr[iEnd]);
+        const targetLog = lMin + APP.scope.hoverFrac * (lMax - lMin);
+        let bestD = Infinity;
+        for (let i = iStart; i <= iEnd; i++) {
+          const d = Math.abs(Math.log10(xArr[i]) - targetLog);
+          if (d < bestD) { bestD = d; hIdx = i; }
+        }
+      } else {
+        hIdx = Math.max(iStart, Math.min(iEnd, Math.round(iStart + APP.scope.hoverFrac * (iEnd - iStart))));
+      }
+    }
+    const hx = mapX(hIdx);
+    const xValStr = formatSI(xArr[hIdx] ?? 0, APP.simResult.xUnit, 3);
+
+    scopeCtx.save();
+    scopeCtx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+    scopeCtx.lineWidth = 1;
+    scopeCtx.setLineDash([2, 2]);
+    scopeCtx.beginPath();
+    scopeCtx.moveTo(hx, padT);
+    scopeCtx.lineTo(hx, padT + plotH);
+    scopeCtx.stroke();
+    scopeCtx.setLineDash([]);
+
+    const rows = [];
+    let closestIdx = -1;
+    let closestDist = Infinity;
+    activeProbes.forEach(pr => {
+      const tKey = getTraceKey(pr);
+      const arr = APP.simResult.traces[tKey];
+      if (!arr || arr[hIdx] === undefined) return;
+      const val = arr[hIdx];
+      const py = mapY(val);
+      const pUnit = getProbeUnit(pr);
+      const valStr = isAC
+        ? `${val.toFixed(2)} dB`
+        : (pUnit === '°C' ? `${val.toFixed(2)} °C` : formatSI(val, pUnit, 3));
+      const dist = APP.scope.hoverSy !== null ? Math.abs(py - APP.scope.hoverSy) : Infinity;
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestIdx = rows.length;
+      }
+      rows.push({ color: pr.color, text: `${pr.label || `V(${pr.nodeName})`}: ${valStr}`, py });
+
+      scopeCtx.fillStyle = pr.color;
+      scopeCtx.strokeStyle = '#06090f';
+      scopeCtx.lineWidth = 1.5;
+      scopeCtx.beginPath();
+      scopeCtx.arc(hx, py, 4, 0, Math.PI * 2);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+    });
+
+    if (rows.length > 0) {
+      scopeCtx.font = '10px "JetBrains Mono", monospace';
+      const header = `${isAC ? 'f' : (APP.simResult.type === 'DC' ? 'V' : 't')}: ${xValStr}`;
+      let maxW = scopeCtx.measureText(header).width;
+      rows.forEach(r => {
+        const rw = scopeCtx.measureText(r.text).width + 10;
+        if (rw > maxW) maxW = rw;
+      });
+      const boxW = maxW + 16;
+      const boxH = 20 + rows.length * 14;
+      let bx = hx + 12;
+      if (bx + boxW > padL + plotW) bx = hx - boxW - 12;
+      let by = (APP.scope.hoverSy ?? (padT + 20)) - boxH / 2;
+      by = Math.max(padT + 2, Math.min(padT + plotH - boxH - 2, by));
+
+      scopeCtx.fillStyle = 'rgba(11, 14, 20, 0.94)';
+      scopeCtx.strokeStyle = 'rgba(100, 116, 139, 0.6)';
+      scopeCtx.lineWidth = 1;
+      scopeCtx.beginPath();
+      scopeCtx.roundRect(bx, by, boxW, boxH, 6);
+      scopeCtx.fill();
+      scopeCtx.stroke();
+
+      scopeCtx.fillStyle = '#94a3b8';
+      scopeCtx.fillText(header, bx + 8, by + 13);
+
+      rows.forEach((r, idx) => {
+        const ry = by + 27 + idx * 14;
+        scopeCtx.fillStyle = r.color;
+        scopeCtx.font = idx === closestIdx ? 'bold 10px "JetBrains Mono", monospace' : '10px "JetBrains Mono", monospace';
+        scopeCtx.beginPath();
+        scopeCtx.arc(bx + 11, ry - 3, 2.8, 0, Math.PI * 2);
+        scopeCtx.fill();
+        scopeCtx.fillText(r.text, bx + 18, ry);
+      });
+    }
+    scopeCtx.restore();
+  }
+
+  if (showCursors && xArr.length > 1) {
+    const x1Val = xArr[idx1] ?? 0;
+    const x2Val = xArr[idx2] ?? 0;
+    const dx = x2Val - x1Val;
+    document.getElementById('readC1').textContent = formatSI(x1Val, APP.simResult.xUnit, 3);
+    document.getElementById('readC2').textContent = formatSI(x2Val, APP.simResult.xUnit, 3);
+    document.getElementById('readDX').textContent = formatSI(dx, APP.simResult.xUnit, 3);
+    document.getElementById('readFreq').textContent = (APP.simResult.type === 'TRAN' && Math.abs(dx) > 1e-12)
+      ? formatSI(Math.abs(1 / dx), 'Hz', 2)
+      : '—';
+  } else {
+    document.getElementById('readC1').textContent = '—';
+    document.getElementById('readC2').textContent = '—';
+    document.getElementById('readDX').textContent = '—';
+    document.getElementById('readFreq').textContent = '—';
+  }
+
+  const statsBox = document.getElementById('channelStatsList');
+  statsBox.innerHTML = '';
+  for (const pr of activeProbes) {
+    const tKey = getTraceKey(pr);
+    const pUnit = getProbeUnit(pr);
+    const arr = APP.simResult.traces[tKey] || [];
+    if (arr.length === 0) continue;
+    let minV = Infinity, maxV = -Infinity, sumV = 0, sumSq = 0;
+    for (const v of arr) {
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+      sumV += v;
+      sumSq += v * v;
+    }
+    const vpp = maxV - minV;
+    const vavg = sumV / arr.length;
+    const vrms = Math.sqrt(sumSq / arr.length);
+    const dv = (arr[idx2] ?? 0) - (arr[idx1] ?? 0);
+    const fmtVal = v => pUnit === '°C' ? `${v.toFixed(2)} °C` : formatSI(v, pUnit, 2);
+
+    const card = document.createElement('div');
+    card.className = 'bg-lab-surface/70 border border-lab-border rounded-lg p-2 space-y-0.5';
+    card.innerHTML = `
+      <div class="flex items-center justify-between font-bold" style="color:${pr.color}">
+        <span>${pr.label || `V(${pr.nodeName})`}</span>
+        <span>ΔY: ${!showCursors ? '—' : (isAC ? dv.toFixed(2) + ' dB' : fmtVal(dv))}</span>
+      </div>
+      <div class="grid grid-cols-2 gap-x-2 text-[10px] text-slate-300">
+        <span>Δpp: ${isAC ? vpp.toFixed(1) + 'dB' : fmtVal(vpp)}</span>
+        <span>${isAC ? 'Min: ' + minV.toFixed(1) + 'dB' : 'RMS: ' + fmtVal(vrms)}</span>
+        <span>Max: ${isAC ? maxV.toFixed(1) + 'dB' : fmtVal(maxV)}</span>
+        <span>Avg: ${isAC ? vavg.toFixed(1) + 'dB' : fmtVal(vavg)}</span>
+      </div>
+    `;
+    statsBox.appendChild(card);
+  }
+}

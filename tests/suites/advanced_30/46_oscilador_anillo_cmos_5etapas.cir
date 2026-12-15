@@ -1,0 +1,20 @@
+* 46_oscilador_anillo_cmos_5etapas.cir - Oscilador en anillo CMOS de 5 etapas (Analisis TRAN)
+* Validacion: Retardo de propagacion de puerta tpd y oscilacion autonoma
+.SUBCKT INV_CMOS in out vdd
+MP out in vdd vdd PMOS_MOD W=4u L=0.5u
+MN out in 0 0 NMOS_MOD W=2u L=0.5u
+CL out 0 50f
+.ENDS INV_CMOS
+
+.MODEL NMOS_MOD NMOS(LEVEL=1 VTO=0.6 KP=120u LAMBDA=0.04)
+.MODEL PMOS_MOD PMOS(LEVEL=1 VTO=-0.6 KP=60u LAMBDA=0.05)
+
+VDD vdd 0 DC 3.3
+X1 n5 n1 vdd INV_CMOS
+X2 n1 n2 vdd INV_CMOS
+X3 n2 n3 vdd INV_CMOS
+X4 n3 n4 vdd INV_CMOS
+X5 n4 n5 vdd INV_CMOS
+.IC V(n1)=0 V(n2)=3.3
+.TRAN 50p 20n UIC
+.END

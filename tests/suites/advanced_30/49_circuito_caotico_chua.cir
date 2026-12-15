@@ -1,0 +1,13 @@
+* 49_circuito_caotico_chua.cir - Oscilador caotico de Chua (Analisis TRAN)
+* Validacion: Atractor de doble desplazamiento (Double Scroll) y control de paso TMAX
+* Parametros normalizados escalados: C1=10nF, C2=100nF, L=18mH, R=1.65k
+C1 v1 0 10n IC=0.1
+R v1 v2 1.65k
+C2 v2 0 100n IC=0
+L1 v2 0 18m IC=0
+* Diodo de Chua lineal a tramos: Ga = -0.757576mS, Gb = -0.409091mS, Bp = 1V
+B_chua v1 0 I = -0.409091m * V(v1) + 0.5 * (-0.757576m - (-0.409091m)) * (abs(V(v1) + 1) - abs(V(v1) - 1))
+.IC V(v1)=0.1 V(v2)=0
+.OPTIONS RELTOL=1e-5 ABSTOL=1e-10
+.TRAN 5u 30m 0 5u UIC
+.END

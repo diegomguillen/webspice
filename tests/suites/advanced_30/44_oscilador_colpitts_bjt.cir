@@ -1,0 +1,16 @@
+* 44_oscilador_colpitts_bjt.cir - Oscilador Colpitts base comun BJT (Analisis TRAN)
+* Validacion: Frecuencia de resonancia f0 = 1 / (2*pi*sqrt(L * Ceq)) ~ 503 kHz
+VCC vcc 0 DC 10
+R1 vcc b 22k
+R2 b 0 4.7k
+Cb b 0 100n
+RE e 0 1k
+* Tanque LC
+L1 vcc c 10u
+C1 c e 15n
+C2 e 0 100n
+Q1 c b e QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=200 CJE=2p CJC=1p TF=0.1n)
+.IC V(c)=10.5
+.TRAN 20n 100u UIC
+.END

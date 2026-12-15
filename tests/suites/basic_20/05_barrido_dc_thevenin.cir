@@ -1,0 +1,8 @@
+* 05_barrido_dc_thevenin.cir - Caracterizacion de equivalente Thevenin (Analisis DC)
+* Validacion: Barrido de fuente de corriente y calculo de pendiente (Rth)
+V1 n1 0 DC 10
+R1 n1 out 2k
+R2 out 0 2k
+Iload out 0 DC 0
+.DC Iload 0 5m 1m
+.END

@@ -1,0 +1,21 @@
+* 48_multiplicador_analogico_gilbert.cir - Celda de Gilbert (Modulador balanceado) (Analisis TRAN)
+* Validacion: Producto analogico Vout proporcional a Vrf * Vlo (f_lo +/- f_rf)
+VCC vcc 0 DC 10
+VEE vee 0 DC -10
+* Portadora LO (10 kHz) y Moduladora RF (1 kHz)
+Vlo lo 0 SIN(0 0.1 10k)
+Vrf rf 0 SIN(0 0.02 1k)
+Iee tail 0 DC 2m
+* Par diferencial inferior (RF)
+Q1 e1 rf tail QNPN
+Q2 e2 0 tail QNPN
+* Cuadruple superior (LO)
+Q3 out1 lo e1 QNPN
+Q4 out2 0 e1 QNPN
+Q5 out2 lo e2 QNPN
+Q6 out1 0 e2 QNPN
+RC1 vcc out1 2k
+RC2 vcc out2 2k
+.MODEL QNPN NPN(IS=1e-14 BF=200)
+.TRAN 2u 2m
+.END

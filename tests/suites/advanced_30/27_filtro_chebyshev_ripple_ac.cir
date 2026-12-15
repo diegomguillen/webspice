@@ -1,0 +1,10 @@
+* 27_filtro_chebyshev_ripple_ac.cir - Filtro Chebyshev 3er orden rizado 0.5dB (Analisis AC)
+* Validacion: fc = 1 kHz, Z0 = 50 Ohm (L1=L3=12.70mH, C2=3.491uF)
+Vin in 0 AC 2
+Rs in n1 50
+L1 n1 n2 12.70m
+C2 n2 0 3.491u
+L3 n2 out 12.70m
+RL out 0 50
+.AC DEC 50 10 100k
+.END

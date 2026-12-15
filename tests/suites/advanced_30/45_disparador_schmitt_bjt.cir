@@ -1,0 +1,15 @@
+* 45_disparador_schmitt_bjt.cir - Disparador Schmitt regenerativo BJT (Analisis TRAN)
+* Validacion: Umbrales de conmutacion superior V_UTP e inferior V_LTP (histeresis)
+VCC vcc 0 DC 5
+Vin in 0 PWL(0 0 5m 5 10m 0)
+Rin in b1 1k
+RC1 vcc c1 1k
+RC2 vcc out 1k
+RE e 0 330
+R1 c1 b2 4.7k
+R2 b2 0 4.7k
+Q1 c1 b1 e QNPN
+Q2 out b2 e QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=150)
+.TRAN 10u 10m
+.END

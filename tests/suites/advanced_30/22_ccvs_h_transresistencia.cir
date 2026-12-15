@@ -1,0 +1,9 @@
+* 22_ccvs_h_transresistencia.cir - Amplificador de transresistencia CCVS (Analisis OP)
+* Validacion: Fuente de tension controlada por corriente H
+Iin 0 in DC 2m
+R1 in a 100
+Vsense a 0 DC 0
+H1 out 0 Vsense 5k
+RL out 0 1k
+.OP
+.END

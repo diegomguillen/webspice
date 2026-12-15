@@ -1,0 +1,10 @@
+* 26_filtro_butterworth_3orden_ac.cir - Filtro Butterworth pasa bajos 3er orden (Analisis AC)
+* Validacion: fc = 1 kHz, Z0 = 50 Ohm (L1=L3=7.958mH, C2=6.366uF)
+Vin in 0 AC 2
+Rs in n1 50
+L1 n1 n2 7.958m
+C2 n2 0 6.366u
+L3 n2 out 7.958m
+RL out 0 50
+.AC DEC 50 10 100k
+.END

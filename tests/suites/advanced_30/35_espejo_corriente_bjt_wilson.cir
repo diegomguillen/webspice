@@ -1,0 +1,11 @@
+* 35_espejo_corriente_bjt_wilson.cir - Espejo de corriente Wilson de 3 BJT (Analisis DC)
+* Validacion: Alta impedancia de salida y precision de copia de corriente Iout = Iref
+VCC vcc 0 DC 12
+Vload out 0 DC 5
+Rref vcc c3 11.3k
+Q3 c3 out b1 QNPN
+Q1 b1 b1 0 QNPN
+Q2 out b1 0 QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=150 VAF=100)
+.DC Vload 1 12 0.5
+.END

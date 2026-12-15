@@ -1,0 +1,7 @@
+* 10_condiciones_iniciales_ic.cir - Descarga natural con condicion inicial (Analisis TRAN UIC)
+* Validacion: Directiva .IC y parametro UIC sin fuentes activas
+R1 out 0 1k
+C1 out 0 1u IC=10
+.IC V(out)=10
+.TRAN 10u 5m UIC
+.END

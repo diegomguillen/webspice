@@ -1,0 +1,13 @@
+* 41_convertidor_boost_lazo_abierto.cir - Convertidor DC-DC Boost (Elevador) (Analisis TRAN)
+* Validacion: Vout = Vin / (1 - D) = 5V / (1 - 0.5) = 10V en CCM
+Vin in 0 DC 5
+Vpwm ctrl 0 PULSE(0 5 0 10n 10n 5u 10u)
+L1 in sw 100u
+S1 sw 0 ctrl 0 SW_MOD
+D1 sw out D_SCHOTTKY
+C1 out 0 100u
+RL out 0 20
+.MODEL SW_MOD SW(RON=0.05 ROFF=1e6 VT=2.5 VH=0.1)
+.MODEL D_SCHOTTKY D(IS=1e-8 N=1.05 RS=0.02)
+.TRAN 100n 8m
+.END

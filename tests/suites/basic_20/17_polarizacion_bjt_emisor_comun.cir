@@ -1,0 +1,11 @@
+* 17_polarizacion_bjt_emisor_comun.cir - Polarizacion BJT por divisor de tension (Analisis OP)
+* Validacion: Modelo Gummel-Poon en region activa directa
+VCC vcc 0 DC 12
+R1 vcc b 47k
+R2 b 0 10k
+RC vcc c 2.2k
+RE e 0 470
+Q1 c b e QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=200 VAF=100)
+.OP
+.END

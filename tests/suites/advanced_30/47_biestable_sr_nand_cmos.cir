@@ -1,0 +1,22 @@
+* 47_biestable_sr_nand_cmos.cir - Latch SR con puertas NAND CMOS (8 MOSFETs) (Analisis TRAN)
+* Validacion: Memoria biestable y transiciones SET / RESET
+.SUBCKT NAND2_CMOS a b out vdd
+MP1 out a vdd vdd PMOS_MOD W=4u L=0.5u
+MP2 out b vdd vdd PMOS_MOD W=4u L=0.5u
+MN1 out a n1 0 NMOS_MOD W=4u L=0.5u
+MN2 n1 b 0 0 NMOS_MOD W=4u L=0.5u
+CL out 0 20f
+.ENDS NAND2_CMOS
+
+.MODEL NMOS_MOD NMOS(LEVEL=1 VTO=0.6 KP=120u)
+.MODEL PMOS_MOD PMOS(LEVEL=1 VTO=-0.6 KP=60u)
+
+VDD vdd 0 DC 3.3
+* Entradas activas a nivel bajo (S_bar, R_bar)
+Vsb sb 0 PULSE(3.3 0 2n 100p 100p 3n 20n)
+Vrb rb 0 PULSE(3.3 0 10n 100p 100p 3n 20n)
+X1 sb qb q vdd NAND2_CMOS
+X2 rb q qb vdd NAND2_CMOS
+.IC V(q)=0 V(qb)=3.3
+.TRAN 50p 18n UIC
+.END

@@ -1,0 +1,17 @@
+* 39_amplificador_fuente_comun_mosfet.cir - Amplificador fuente comun NMOS con degeneracion (Analisis OP y AC)
+* Validacion: Polarizacion MOSFET Nivel 1 y ganancia en pequena senal
+VDD vdd 0 DC 10
+Vin in 0 SIN(0 10m 1k) AC 1
+Cin in g 1u
+RG1 vdd g 1Meg
+RG2 g 0 1Meg
+RD vdd d 2k
+RS s 0 500
+CS s 0 47u
+Cout d out 1u
+RL out 0 10k
+M1 d g s s NMOS_MOD W=50u L=1u
+.MODEL NMOS_MOD NMOS(LEVEL=1 VTO=1.0 KP=100u LAMBDA=0.02)
+.OP
+.AC DEC 20 10 1Meg
+.END

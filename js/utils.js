@@ -1,0 +1,120 @@
+// ============================================================================
+// UTILIDADES DE INGENIERÍA, GEOMETRÍA Y DOM
+// ============================================================================
+
+export const GRID_SIZE = 20;
+
+export const SI_MULTIPLIERS = {
+  'f': 1e-15, 'p': 1e-12, 'n': 1e-9, 'u': 1e-6, 'µ': 1e-6,
+  'm': 1e-3, 'k': 1e3, 'K': 1e3, 'meg': 1e6, 'Meg': 1e6, 'MEG': 1e6,
+  'M': 1e6, 'g': 1e9, 'G': 1e9, 't': 1e12, 'T': 1e12
+};
+
+export function parseSpiceValue(str) {
+  if (typeof str === 'number') return isFinite(str) ? str : 0;
+  if (str === null || str === undefined) return 0;
+  let clean = String(str).trim();
+  if (!clean) return 0;
+  clean = clean.replace(/(?:Ω|ohm|ohms|Hz|kHz|MHz|GHz)$/i, (m) => {
+    const lower = m.toLowerCase();
+    if (lower === 'khz') return 'k';
+    if (lower === 'mhz') return 'Meg';
+    if (lower === 'ghz') return 'G';
+    return '';
+  });
+  const match = clean.match(/^([+-]?\d*\.?\d+(?:[eE][+-]?\d+)?)\s*([Mm][Ee][Gg]|[fpnuµmkMGtT])?(?:[VAFHsΩ]|ohm)?$/);
+  if (!match) {
+    const num = parseFloat(clean);
+    return isFinite(num) ? num : 0;
+  }
+  const val = parseFloat(match[1]);
+  const prefix = match[2];
+  if (!prefix) return val;
+  if (prefix.toLowerCase() === 'meg') return val * 1e6;
+  if (SI_MULTIPLIERS[prefix] !== undefined) return val * SI_MULTIPLIERS[prefix];
+  return val;
+}
+
+export function formatSI(val, unit = '', decimals = 2) {
+  if (val === undefined || val === null || !isFinite(val)) return '—';
+  if (Math.abs(val) === 0) return `0${unit ? ' ' + unit : ''}`;
+  const abs = Math.abs(val);
+  const prefixes = [
+    { threshold: 1e12, prefix: 'T' },
+    { threshold: 1e9, prefix: 'G' },
+    { threshold: 1e6, prefix: 'M' },
+    { threshold: 1e3, prefix: 'k' },
+    { threshold: 1, prefix: '' },
+    { threshold: 1e-3, prefix: 'm' },
+    { threshold: 1e-6, prefix: 'µ' },
+    { threshold: 1e-9, prefix: 'n' },
+    { threshold: 1e-12, prefix: 'p' },
+    { threshold: 1e-15, prefix: 'f' }
+  ];
+  for (const p of prefixes) {
+    if (abs >= p.threshold * 0.999) {
+      const scaled = val / p.threshold;
+      return `${scaled.toFixed(decimals)}${p.prefix}${unit ? ' ' + unit : ''}`;
+    }
+  }
+  return `${val.toExponential(decimals)}${unit ? ' ' + unit : ''}`;
+}
+
+export function showToast(msg, isError = false) {
+  if (typeof document === 'undefined') return;
+  const box = document.getElementById('toastBox');
+  const text = document.getElementById('toastMsg');
+  if (!box || !text) return;
+  text.innerHTML = `<span class="w-2 h-2 rounded-full ${isError ? 'bg-red-400' : 'bg-cyan-400'}"></span><span>${msg}</span>`;
+  text.className = `bg-lab-surface border ${isError ? 'border-red-500/50 text-red-200' : 'border-cyan-500/40 text-white'} px-4 py-2 rounded-full shadow-xl text-xs font-medium flex items-center gap-2`;
+  box.classList.remove('opacity-0', 'translate-y-3');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {
+    box.classList.add('opacity-0', 'translate-y-3');
+  }, 2600);
+}
+
+export function triggerDownload(filename, content, mime = 'text/plain') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export class DisjointSet {
+  constructor() {
+    this.parent = {};
+  }
+  find(x) {
+    if (!(x in this.parent)) this.parent[x] = x;
+    if (this.parent[x] !== x) this.parent[x] = this.find(this.parent[x]);
+    return this.parent[x];
+  }
+  union(a, b) {
+    const ra = this.find(a);
+    const rb = this.find(b);
+    if (ra !== rb) this.parent[ra] = rb;
+  }
+}
+
+export function pointKey(x, y) {
+  return `${Math.round(x / GRID_SIZE) * GRID_SIZE},${Math.round(y / GRID_SIZE) * GRID_SIZE}`;
+}
+
+export function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+export function isPointOnSegment(px, py, x1, y1, x2, y2, tol = 1.5) {
+  return pointToSegmentDist(px, py, x1, y1, x2, y2) <= tol;
+}

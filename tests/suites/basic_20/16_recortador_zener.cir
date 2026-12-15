@@ -1,0 +1,8 @@
+* 16_recortador_zener.cir - Regulador/recortador con diodo Zener (Analisis DC)
+* Validacion: Region de ruptura inversa BV
+Vin in 0 DC 0
+R1 in out 1k
+DZ 0 out DZMOD
+.MODEL DZMOD D(IS=1e-14 BV=5.1 IBV=1m RS=5)
+.DC Vin -2 12 0.1
+.END

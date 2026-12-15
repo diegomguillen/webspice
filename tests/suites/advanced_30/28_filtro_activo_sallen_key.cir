@@ -1,0 +1,15 @@
+* 28_filtro_activo_sallen_key.cir - Filtro activo Sallen-Key 2do orden (Analisis AC)
+* Validacion: Subcircuitos (.SUBCKT), fc = 1591.55 Hz, Q = 0.707 (Butterworth)
+.SUBCKT OPAMP_IDEAL vp vn out
+E1 out 0 vp vn 1e6
+R_out out 0 1e6
+.ENDS OPAMP_IDEAL
+
+Vin in 0 AC 1
+R1 in n1 1k
+R2 n1 vp 1k
+C1 n1 out 141.4n
+C2 vp 0 70.7n
+X1 vp out out OPAMP_IDEAL
+.AC DEC 50 10 100k
+.END

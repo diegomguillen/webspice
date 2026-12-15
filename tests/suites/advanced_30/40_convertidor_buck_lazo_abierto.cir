@@ -1,0 +1,13 @@
+* 40_convertidor_buck_lazo_abierto.cir - Convertidor DC-DC Buck (Reductor) (Analisis TRAN)
+* Validacion: Vout = D * Vin = 0.5 * 12V = 6V en conduccion continua (CCM)
+Vin in 0 DC 12
+Vpwm ctrl 0 PULSE(0 5 0 10n 10n 5u 10u)
+S1 in sw ctrl 0 SW_MOD
+D1 0 sw D_SCHOTTKY
+L1 sw out 100u
+C1 out 0 47u
+RL out 0 10
+.MODEL SW_MOD SW(RON=0.05 ROFF=1e6 VT=2.5 VH=0.1)
+.MODEL D_SCHOTTKY D(IS=1e-8 N=1.05 RS=0.02)
+.TRAN 100n 5m
+.END

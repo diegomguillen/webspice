@@ -1,0 +1,17 @@
+* 18_amplificador_bjt_ac_tran.cir - Amplificador BJT emisor comun desacoplado (Analisis AC y TRAN)
+* Validacion: Linealizacion en punto de operacion y ganancia de tension
+VCC vcc 0 DC 12
+Vin in 0 SIN(0 5m 1k) AC 1
+Cin in b 10u
+R1 vcc b 47k
+R2 b 0 10k
+RC vcc c 2.2k
+RE e 0 470
+CE e 0 100u
+Cout c out 10u
+RL out 0 10k
+Q1 c b e QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=200 VAF=100)
+.AC DEC 20 10 1Meg
+.TRAN 10u 3m
+.END

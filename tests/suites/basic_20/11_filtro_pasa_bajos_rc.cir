@@ -1,0 +1,7 @@
+* 11_filtro_pasa_bajos_rc.cir - Filtro pasa bajos RC de primer orden (Analisis AC)
+* Validacion: Frecuencia de corte fc = 1 / (2*pi*R*C) = 159.15 Hz
+Vin in 0 AC 1
+R1 in out 1k
+C1 out 0 1u
+.AC DEC 20 1 100k
+.END

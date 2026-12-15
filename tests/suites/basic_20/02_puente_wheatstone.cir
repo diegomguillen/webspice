@@ -1,0 +1,10 @@
+* 02_puente_wheatstone.cir - Puente de Wheatstone desequilibrado (Analisis OP)
+* Validacion: Resolucion nodal con rama flotante
+V1 in 0 DC 12
+R1 in a 1k
+R2 a 0 1k
+R3 in b 1k
+R4 b 0 1.2k
+RG a b 10k
+.OP
+.END

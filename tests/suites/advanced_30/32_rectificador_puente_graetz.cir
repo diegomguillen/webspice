@@ -1,0 +1,12 @@
+* 32_rectificador_puente_graetz.cir - Rectificador onda completa puente de Graetz (Analisis TRAN)
+* Validacion: Rizado de salida Vr y conduccion de 4 diodos
+Vac ac1 ac2 SIN(0 12 50)
+D1 ac1 dc_p DMOD
+D2 ac2 dc_p DMOD
+D3 0 ac1 DMOD
+D4 0 ac2 DMOD
+C1 dc_p 0 470u
+RL dc_p 0 500
+.MODEL DMOD D(IS=1e-13 N=1.05 RS=0.05)
+.TRAN 100u 60m
+.END

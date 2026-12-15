@@ -1,0 +1,10 @@
+* 03_superposicion_fuentes.cir - Red multi-malla con fuentes de tension y corriente (Analisis OP)
+* Validacion: Estampado de fuentes independientes V e I
+V1 n1 0 DC 15
+I1 0 n2 DC 0.01
+R1 n1 n2 500
+R2 n2 0 1k
+R3 n2 n3 500
+R4 n3 0 1k
+.OP
+.END

@@ -1,0 +1,15 @@
+* 36_par_diferencial_bjt.cir - Par diferencial BJT con fuente de cola (Analisis DC y AC)
+* Validacion: Ganancia diferencial Adm y rechazo al modo comun
+VCC vcc 0 DC 12
+VEE vee 0 DC -12
+Vin1 b1 0 DC 0 AC 0.5
+Vin2 b2 0 DC 0 AC -0.5
+RC1 vcc c1 4.7k
+RC2 vcc c2 4.7k
+Iee e 0 DC 2m
+Q1 c1 b1 e QNPN
+Q2 c2 b2 e QNPN
+.MODEL QNPN NPN(IS=1e-14 BF=200 VAF=100)
+.DC Vin1 -0.1 0.1 0.005
+.AC DEC 10 100 100k
+.END

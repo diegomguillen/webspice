@@ -1,0 +1,21 @@
+* 43_oscilador_puente_wien.cir - Oscilador Puente de Wien estabilizado por diodos (Analisis TRAN)
+* Validacion: Frecuencia f0 = 1 / (2*pi*R*C) = 1591.55 Hz y control de amplitud
+.SUBCKT OPAMP_SAT vp vn out
+B1 out 0 V = 12 * tanh(1e4 * (V(vp) - V(vn)))
+.ENDS OPAMP_SAT
+
+* Red selectiva Wien (R=1k, C=100n)
+R1 out n1 1k
+C1 n1 vp 100n IC=0.05
+R2 vp 0 1k
+C2 vp 0 100n
+* Lazo de realimentacion negativa con limitacion suave por diodos
+Rg vn 0 10k
+Rf1 vn out 22k
+D1 vn out DMOD
+D2 out vn DMOD
+X1 vp vn out OPAMP_SAT
+.MODEL DMOD D(IS=1e-14 N=1)
+.IC V(vp)=0.05
+.TRAN 10u 15m UIC
+.END

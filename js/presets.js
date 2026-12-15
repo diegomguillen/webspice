@@ -1,0 +1,333 @@
+// ============================================================================
+// CIRCUITOS DE EJEMPLO PRECARGADOS
+// ============================================================================
+
+export const PRESET_CIRCUITS = {
+  rc_lowpass: {
+    simType: 'TRAN',
+    tranStop: '5m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'V1', x: -120, y: 0, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '1', pulseV1: '0', pulseV2: '5', pulseFreq: '500', pulseDuty: '50' } },
+      { id: 'c2', type: 'R', name: 'R1', x: -20, y: -40, rotation: 0, props: { value: '1k' } },
+      { id: 'c3', type: 'C', name: 'C1', x: 60, y: 0, rotation: 90, props: { value: '220n' } },
+      { id: 'c4', type: 'GND', name: 'GND', x: -120, y: 60, rotation: 0, props: {} },
+      { id: 'c5', type: 'GND', name: 'GND', x: 60, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -120, y1: -40, x2: -60, y2: -40 },
+      { id: 'w2', x1: 20, y1: -40, x2: 60, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -80, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vin', visible: true },
+      { id: 'p2', x: 40, y: -40, nodeName: 'N002', color: '#f59e0b', label: 'Vout_RC', visible: true }
+    ]
+  },
+
+  voltage_divider: {
+    simType: 'OP',
+    components: [
+      { id: 'c1', type: 'V', name: 'V1', x: -100, y: 0, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c2', type: 'R', name: 'R1', x: 20, y: -40, rotation: 90, props: { value: '2k' } },
+      { id: 'c3', type: 'R', name: 'R2', x: 20, y: 40, rotation: 90, props: { value: '1k' } },
+      { id: 'c4', type: 'GND', name: 'GND', x: -100, y: 60, rotation: 0, props: {} },
+      { id: 'c5', type: 'GND', name: 'GND', x: 20, y: 100, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -100, y1: -40, x2: -100, y2: -80 },
+      { id: 'w2', x1: -100, y1: -80, x2: 20, y2: -80 }
+    ],
+    probes: [
+      { id: 'p1', x: -100, y: -80, nodeName: 'N001', color: '#00e5ff', label: 'Vcc_12V', visible: true },
+      { id: 'p2', x: 20, y: 0, nodeName: 'N002', color: '#10b981', label: 'Vdiv_4V', visible: true }
+    ]
+  },
+
+  rectifier_half: {
+    simType: 'TRAN',
+    tranStop: '40m',
+    tranStep: '100u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '10', sinFreq: '60' } },
+      { id: 'c2', type: 'D', name: 'D1', x: -40, y: -40, rotation: 0, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c3', type: 'C', name: 'Cfilt', x: 40, y: 0, rotation: 90, props: { value: '47u' } },
+      { id: 'c4', type: 'R', name: 'Rload', x: 120, y: 0, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: 40, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 120, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -80, y2: -40 },
+      { id: 'w2', x1: 0, y1: -40, x2: 120, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -100, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vac', visible: true },
+      { id: 'p2', x: 80, y: -40, nodeName: 'N002', color: '#f59e0b', label: 'Vdc_Rect', visible: true }
+    ]
+  },
+
+  rectifier_bridge: {
+    simType: 'TRAN',
+    tranStop: '40m',
+    tranStep: '100u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac', x: -160, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '12', sinFreq: '60' } },
+      { id: 'c2', type: 'DS', name: 'D1', x: -40, y: -40, rotation: -90, props: { model: '1N5819', is: '31.7u', n: '1.08', bv: '40', rs: '0.04' } },
+      { id: 'c3', type: 'DS', name: 'D2', x: 40, y: -40, rotation: -90, props: { model: '1N5819', is: '31.7u', n: '1.08', bv: '40', rs: '0.04' } },
+      { id: 'c4', type: 'DS', name: 'D3', x: -40, y: 40, rotation: -90, props: { model: '1N5819', is: '31.7u', n: '1.08', bv: '40', rs: '0.04' } },
+      { id: 'c5', type: 'DS', name: 'D4', x: 40, y: 40, rotation: -90, props: { model: '1N5819', is: '31.7u', n: '1.08', bv: '40', rs: '0.04' } },
+      { id: 'c6', type: 'R', name: 'Rload', x: 120, y: 0, rotation: 90, props: { value: '470' } },
+      { id: 'c7', type: 'C', name: 'C1', x: 180, y: 0, rotation: 90, props: { value: '100u' } },
+      { id: 'c8', type: 'GND', name: 'GND', x: -40, y: 100, rotation: 0, props: {} },
+      { id: 'c9', type: 'GND', name: 'GND', x: 120, y: 100, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -160, y1: -40, x2: -100, y2: -40 },
+      { id: 'w2', x1: -100, y1: -40, x2: -100, y2: 0 },
+      { id: 'w3', x1: -100, y1: 0, x2: -40, y2: 0 },
+      { id: 'w4', x1: -160, y1: 40, x2: -120, y2: 40 },
+      { id: 'w5', x1: -120, y1: 40, x2: -120, y2: 120 },
+      { id: 'w6', x1: -120, y1: 120, x2: 0, y2: 120 },
+      { id: 'w7', x1: 0, y1: 120, x2: 0, y2: 0 },
+      { id: 'w8', x1: 0, y1: 0, x2: 40, y2: 0 },
+      { id: 'w9', x1: -40, y1: -80, x2: 180, y2: -80 },
+      { id: 'w10', x1: 120, y1: -80, x2: 120, y2: -40 },
+      { id: 'w11', x1: 180, y1: -80, x2: 180, y2: -40 },
+      { id: 'w12', x1: -40, y1: 80, x2: 180, y2: 80 },
+      { id: 'w13', x1: 120, y1: 40, x2: 120, y2: 80 },
+      { id: 'w14', x1: 180, y1: 40, x2: 180, y2: 80 }
+    ],
+    probes: [
+      { id: 'p1', x: -160, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vac+', visible: true },
+      { id: 'p2', x: 120, y: -80, nodeName: 'N003', color: '#10b981', label: 'Vout_Puente', visible: true }
+    ]
+  },
+
+  buck_converter: {
+    simType: 'TRAN',
+    tranStop: '2m',
+    tranStep: '2u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'Vpwm', x: -180, y: 20, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '1', pulseV1: '0', pulseV2: '18', pulseFreq: '10k', pulseDuty: '50' } },
+      { id: 'c2', type: 'NMOS', name: 'M1', x: -80, y: -20, rotation: 0, props: { model: 'IRF540N', vto: '3.6', kp: '18.5', lambda: '0.012', w: '1', l: '1' } },
+      { id: 'c3', type: 'V', name: 'Vin', x: -140, y: -120, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c4', type: 'DS', name: 'Dfree', x: 0, y: 40, rotation: -90, props: { model: '1N5819', is: '31.7u', n: '1.08', bv: '40', rs: '0.04' } },
+      { id: 'c5', type: 'L', name: 'L1', x: 60, y: 0, rotation: 0, props: { model: 'IND_1mH_CHOKE', value: '1m', esr: '0.2', isat: '5.0' } },
+      { id: 'c6', type: 'C', name: 'Cout', x: 140, y: 40, rotation: 90, props: { value: '47u' } },
+      { id: 'c7', type: 'R', name: 'Rload', x: 200, y: 40, rotation: 90, props: { value: '20' } },
+      { id: 'c8', type: 'GND', name: 'GND', x: -180, y: 80, rotation: 0, props: {} },
+      { id: 'c9', type: 'GND', name: 'GND', x: -140, y: -60, rotation: 0, props: {} },
+      { id: 'c10', type: 'GND', name: 'GND', x: 0, y: 100, rotation: 0, props: {} },
+      { id: 'c11', type: 'GND', name: 'GND', x: 140, y: 100, rotation: 0, props: {} },
+      { id: 'c12', type: 'GND', name: 'GND', x: 200, y: 100, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -180, y1: -20, x2: -120, y2: -20 },
+      { id: 'w2', x1: -140, y1: -160, x2: -60, y2: -160 },
+      { id: 'w2b', x1: -60, y1: -160, x2: -60, y2: -60 },
+      { id: 'w3', x1: -60, y1: 20, x2: 0, y2: 20 },
+      { id: 'w4', x1: 0, y1: 20, x2: 0, y2: 0 },
+      { id: 'w5', x1: 0, y1: 0, x2: 20, y2: 0 },
+      { id: 'w6', x1: 100, y1: 0, x2: 200, y2: 0 }
+    ],
+    probes: [
+      { id: 'p1', x: 0, y: 0, nodeName: 'N003', color: '#00e5ff', label: 'Vsw', visible: true },
+      { id: 'p2', x: 140, y: 0, nodeName: 'N004', color: '#10b981', label: 'Vout_Buck', visible: true }
+    ]
+  },
+
+  xfmr_isolator: {
+    simType: 'TRAN',
+    tranStop: '40m',
+    tranStep: '100u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '10', sinFreq: '50' } },
+      { id: 'c2', type: 'R', name: 'Rp', x: -60, y: -40, rotation: 0, props: { value: '10' } },
+      { id: 'c3', type: 'XFMR', name: 'T1', x: 20, y: -20, rotation: 0, props: { model: 'XFMR_1_1', lp: '50m', ls: '50m', k: '0.995', rp: '0.5', rs: '0.5' } },
+      { id: 'c4', type: 'R', name: 'Rload', x: 120, y: -20, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: -20, y: 20, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 60, y: 20, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -100, y2: -40 },
+      { id: 'w2', x1: 60, y1: -40, x2: 120, y2: -40 },
+      { id: 'w3', x1: 120, y1: -40, x2: 120, y2: -60 },
+      { id: 'w4', x1: 60, y1: 0, x2: 60, y2: 20 },
+      { id: 'w5', x1: 60, y1: 20, x2: 120, y2: 20 }
+    ],
+    probes: [
+      { id: 'p1', x: -120, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vprim', visible: true },
+      { id: 'p2', x: 100, y: -40, nodeName: 'N003', color: '#e879f9', label: 'Vsec_Aislado', visible: true }
+    ]
+  },
+
+  rlc_series: {
+    simType: 'AC',
+    acStart: '100',
+    acStop: '100k',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vin', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '1', sinFreq: '1k' } },
+      { id: 'c2', type: 'R', name: 'R1', x: -60, y: -40, rotation: 0, props: { value: '50' } },
+      { id: 'c3', type: 'L', name: 'L1', x: 40, y: -40, rotation: 0, props: { model: 'IND_10mH_FILT', value: '10m', esr: '0.5', isat: '2.0' } },
+      { id: 'c4', type: 'C', name: 'C1', x: 120, y: 0, rotation: 90, props: { value: '100n' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: 120, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -100, y2: -40 },
+      { id: 'w2', x1: -20, y1: -40, x2: 0, y2: -40 },
+      { id: 'w3', x1: 80, y1: -40, x2: 120, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: 100, y: -40, nodeName: 'N003', color: '#00e5ff', label: 'Vcap_Bode', visible: true }
+    ]
+  },
+
+  opamp_inv: {
+    simType: 'TRAN',
+    tranStop: '4m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vin', x: -180, y: 20, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '1', sinFreq: '1k' } },
+      { id: 'c2', type: 'R', name: 'Rin', x: -100, y: -20, rotation: 0, props: { value: '1k' } },
+      { id: 'c3', type: 'OPAMP', name: 'U1', x: 0, y: -40, rotation: 0, props: { model: 'TL072', gain: '200k', vSat: '13.5' } },
+      { id: 'c4', type: 'R', name: 'Rf', x: 0, y: -120, rotation: 0, props: { value: '4.7k' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -180, y: 80, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: -60, y: -40, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -180, y1: -20, x2: -140, y2: -20 },
+      { id: 'w2', x1: -60, y1: -20, x2: -40, y2: -20 },
+      { id: 'w3', x1: -60, y1: -20, x2: -60, y2: -120 },
+      { id: 'w4', x1: -60, y1: -120, x2: -40, y2: -120 },
+      { id: 'w5', x1: 40, y1: -120, x2: 60, y2: -120 },
+      { id: 'w6', x1: 60, y1: -120, x2: 60, y2: -40 },
+      { id: 'w7', x1: 40, y1: -40, x2: 60, y2: -40 },
+      { id: 'w8', x1: -60, y1: -60, x2: -40, y2: -60 }
+    ],
+    probes: [
+      { id: 'p1', x: -160, y: -20, nodeName: 'N001', color: '#00e5ff', label: 'Vin_1V', visible: true },
+      { id: 'p2', x: 60, y: -40, nodeName: 'N003', color: '#f59e0b', label: 'Vout_-4.7V', visible: true }
+    ]
+  },
+
+  bjt_ce: {
+    simType: 'TRAN',
+    tranStop: '4m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vin', x: -160, y: 20, rotation: 0, props: { wave: 'SIN', dc: '1.5', acMag: '1', sinOffset: '1.5', sinAmp: '0.2', sinFreq: '1k' } },
+      { id: 'c2', type: 'R', name: 'Rb', x: -80, y: -20, rotation: 0, props: { value: '10k' } },
+      { id: 'c3', type: 'NPN', name: 'Q1', x: 0, y: -20, rotation: 0, props: { model: '2N2222', bf: '200', is: '14.34f', vaf: '74' } },
+      { id: 'c4', type: 'R', name: 'Rc', x: 20, y: -100, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'V', name: 'Vcc', x: 120, y: -60, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c6', type: 'GND', name: 'GND', x: -160, y: 80, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 20, y: 40, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND', x: 120, y: 0, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -160, y1: -20, x2: -120, y2: -20 },
+      { id: 'w2', x1: 20, y1: -140, x2: 120, y2: -140 },
+      { id: 'w3', x1: 120, y1: -140, x2: 120, y2: -100 }
+    ],
+    probes: [
+      { id: 'p1', x: -140, y: -20, nodeName: 'N001', color: '#00e5ff', label: 'Vbase_in', visible: true },
+      { id: 'p2', x: 20, y: -60, nodeName: 'N003', color: '#c084fc', label: 'Vcol_out', visible: true }
+    ]
+  },
+
+  diode_iv: {
+    simType: 'DC',
+    dcSource: 'V1',
+    dcStart: '-6',
+    dcStop: '1.2',
+    dcStep: '0.02',
+    components: [
+      { id: 'c1', type: 'V', name: 'V1', x: -120, y: 0, rotation: 0, props: { wave: 'DC', dc: '1', acMag: '0' } },
+      { id: 'c2', type: 'R', name: 'R1', x: -40, y: -40, rotation: 0, props: { value: '100' } },
+      { id: 'c3', type: 'DZ', name: 'D1', x: 40, y: 0, rotation: -90, props: { model: '1N4733A', is: '10f', n: '1.15', bv: '5.1', ibv: '1m', rs: '1.2' } },
+      { id: 'c4', type: 'GND', name: 'GND', x: -120, y: 60, rotation: 0, props: {} },
+      { id: 'c5', type: 'GND', name: 'GND', x: 40, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -120, y1: -40, x2: -80, y2: -40 },
+      { id: 'w2', x1: 0, y1: -40, x2: 40, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -80, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vsrc', visible: true },
+      { id: 'p2', x: 20, y: -40, nodeName: 'N002', color: '#fb7185', label: 'Vdiodo', visible: true }
+    ]
+  },
+
+  zener_regulator: {
+    simType: 'TRAN',
+    tranStop: '40m',
+    tranStep: '100u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vin', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '10', acMag: '1', sinOffset: '10', sinAmp: '3', sinFreq: '50' } },
+      { id: 'c2', type: 'R', name: 'Rs', x: -40, y: -40, rotation: 0, props: { value: '220' } },
+      { id: 'c3', type: 'DZ', name: 'DZ1', x: 40, y: 0, rotation: -90, props: { model: '1N4733A', is: '10f', n: '1.15', bv: '5.1', ibv: '1m', rs: '1.2' } },
+      { id: 'c4', type: 'R', name: 'Rload', x: 120, y: 0, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: 40, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 120, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -80, y2: -40 },
+      { id: 'w2', x1: 0, y1: -40, x2: 120, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -100, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Vin_Rizado', visible: true },
+      { id: 'p2', x: 80, y: -40, nodeName: 'N002', color: '#10b981', label: 'Vz_5V1', visible: true }
+    ]
+  },
+
+  tvs_clamp: {
+    simType: 'TRAN',
+    tranStop: '4m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vsurge', x: -140, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '18', sinFreq: '500' } },
+      { id: 'c2', type: 'R', name: 'Rline', x: -40, y: -40, rotation: 0, props: { value: '47' } },
+      { id: 'c3', type: 'TVS', name: 'D_TVS', x: 40, y: 0, rotation: 90, props: { model: '1.5KE6.8CA', dir: 'BI', is: '10f', n: '1.2', bv: '6.8', ibv: '1m', rs: '0.05' } },
+      { id: 'c4', type: 'R', name: 'Rprot', x: 120, y: 0, rotation: 90, props: { value: '10k' } },
+      { id: 'c5', type: 'GND', name: 'GND', x: -140, y: 60, rotation: 0, props: {} },
+      { id: 'c6', type: 'GND', name: 'GND', x: 40, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 120, y: 60, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -140, y1: -40, x2: -80, y2: -40 },
+      { id: 'w2', x1: 0, y1: -40, x2: 120, y2: -40 }
+    ],
+    probes: [
+      { id: 'p1', x: -100, y: -40, nodeName: 'N001', color: '#00e5ff', label: 'Pico_18V', visible: true },
+      { id: 'p2', x: 80, y: -40, nodeName: 'N002', color: '#e11d48', label: 'V_TVS_Clamp', visible: true }
+    ]
+  },
+
+  mosfet_switch: {
+    simType: 'TRAN',
+    tranStop: '4m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'Vgate', x: -160, y: 20, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '1', pulseV1: '0', pulseV2: '5', pulseFreq: '1k', pulseDuty: '50' } },
+      { id: 'c2', type: 'R', name: 'Rg', x: -80, y: -20, rotation: 0, props: { value: '100' } },
+      { id: 'c3', type: 'NMOS', name: 'M1', x: 0, y: -20, rotation: 0, props: { model: '2N7000', vto: '2.1', kp: '0.12', lambda: '0.01', w: '1', l: '1' } },
+      { id: 'c4', type: 'R', name: 'Rd', x: 20, y: -100, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'V', name: 'Vdd', x: 120, y: -60, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c6', type: 'GND', name: 'GND', x: -160, y: 80, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND', x: 20, y: 40, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND', x: 120, y: 0, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -160, y1: -20, x2: -120, y2: -20 },
+      { id: 'w2', x1: 20, y1: -140, x2: 120, y2: -140 },
+      { id: 'w3', x1: 120, y1: -140, x2: 120, y2: -100 }
+    ],
+    probes: [
+      { id: 'p1', x: -140, y: -20, nodeName: 'N001', color: '#00e5ff', label: 'Vgate', visible: true },
+      { id: 'p2', x: 20, y: -60, nodeName: 'N003', color: '#f59e0b', label: 'Vdrain', visible: true }
+    ]
+  }
+};

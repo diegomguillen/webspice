@@ -1,0 +1,11 @@
+* 33_doblador_tension_villard.cir - Doblador de tension Greinacher/Villard (Analisis TRAN)
+* Validacion: Multiplicacion de tension pico 2*Vp - 2*Vd
+Vin in 0 SIN(0 10 1k)
+C1 in n1 10u
+D1 0 n1 DMOD
+D2 n1 out DMOD
+C2 out 0 10u
+RL out 0 100k
+.MODEL DMOD D(IS=1e-14 N=1 RS=0.1)
+.TRAN 10u 20m
+.END

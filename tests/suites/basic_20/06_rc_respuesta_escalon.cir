@@ -1,0 +1,7 @@
+* 06_rc_respuesta_escalon.cir - Carga de condensador RC (Analisis TRAN)
+* Validacion: Constante de tiempo tau = R * C = 1ms
+Vin in 0 PULSE(0 5 0 1n 1n 10m 20m)
+R1 in out 1k
+C1 out 0 1u
+.TRAN 10u 5m
+.END

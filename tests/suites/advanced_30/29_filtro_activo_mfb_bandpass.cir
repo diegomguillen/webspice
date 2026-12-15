@@ -1,0 +1,15 @@
+* 29_filtro_activo_mfb_bandpass.cir - Filtro activo pasa banda MFB (Analisis AC)
+* Validacion: Frecuencia central f0 = 1591.55 Hz, ganancia central |H(f0)| = 5
+.SUBCKT OPAMP_IDEAL vp vn out
+E1 out 0 vp vn 1e6
+.ENDS OPAMP_IDEAL
+
+Vin in 0 AC 1
+R1 in n1 1k
+R2 n1 0 111.1
+C1 n1 vn 10n
+C2 n1 out 10n
+Rf vn out 10k
+X1 0 vn out OPAMP_IDEAL
+.AC DEC 50 100 20k
+.END

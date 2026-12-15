@@ -1,0 +1,11 @@
+* 19_inversor_cmos_estatico_dinamico.cir - Inversor CMOS complementario (Analisis DC)
+* Validacion: Modelos MOSFET Nivel 1 (NMOS/PMOS) y curva de transferencia VTC
+VDD vdd 0 DC 5
+Vin in 0 DC 0
+MP out in vdd vdd PMOS_MOD W=20u L=1u
+MN out in 0 0 NMOS_MOD W=10u L=1u
+CL out 0 100f
+.MODEL NMOS_MOD NMOS(LEVEL=1 VTO=0.7 KP=110u LAMBDA=0.04)
+.MODEL PMOS_MOD PMOS(LEVEL=1 VTO=-0.7 KP=55u LAMBDA=0.05)
+.DC Vin 0 5 0.05
+.END

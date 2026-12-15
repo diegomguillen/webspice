@@ -1,0 +1,9 @@
+* 34_fijador_nivel_clamper.cir - Fijador de nivel positivo (DC Clamper) (Analisis TRAN)
+* Validacion: Desplazamiento de nivel DC manteniendo amplitud pico a pico
+Vin in 0 SIN(0 5 1k)
+C1 in out 10u
+D1 0 out DMOD
+RL out 0 100k
+.MODEL DMOD D(IS=1e-14 N=1 RS=0.1)
+.TRAN 10u 5m
+.END

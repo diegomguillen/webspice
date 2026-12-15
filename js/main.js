@@ -1,0 +1,1562 @@
+// ============================================================================
+// PUNTO DE ENTRADA PRINCIPAL — INTERFAZ, EVENTOS Y ORQUESTACIÓN
+// ============================================================================
+
+import { formatSI, showToast, triggerDownload, pointKey, isPointOnSegment } from './utils.js';
+import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
+import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, getComponentWorldPins } from './components.js';
+import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
+import { runCircuitAnalysis } from './solver.js';
+import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from './topology.js';
+import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView } from './schematic.js';
+import { scopeCanvas, renderOscilloscope } from './scope.js';
+import { PRESET_CIRCUITS } from './presets.js';
+
+function autoCreateInitialProbes(nodeNames) {
+  const maxProbes = Math.min(4, nodeNames.length);
+  for (let i = 0; i < maxProbes; i++) {
+    const nName = nodeNames[i];
+    const coordEntry = Object.entries(APP.nodeMap).find(([, val]) => val === nName);
+    if (coordEntry) {
+      const [px, py] = coordEntry[0].split(',').map(Number);
+      APP.probes.push({
+        id: 'probe_' + Date.now() + '_' + i,
+        x: px,
+        y: py,
+        kind: 'V',
+        unit: 'V',
+        traceKey: nName,
+        nodeName: nName,
+        color: PROBE_COLORS[i % PROBE_COLORS.length],
+        label: `V(${nName})`,
+        visible: true
+      });
+    }
+  }
+}
+
+export function runSpiceSimulation(useCustomNetlist = false) {
+  try {
+    let circuit;
+    let simType = document.getElementById('simAnalysisType').value;
+
+    if (useCustomNetlist) {
+      const parsed = parseNetlistTextToCircuit(document.getElementById('netlistEditor').value);
+      circuit = parsed.circuit;
+      if (parsed.simDirective) {
+        simType = parsed.simDirective.type;
+        document.getElementById('simAnalysisType').value = simType;
+        if (simType === 'TRAN') {
+          document.getElementById('tranStep').value = parsed.simDirective.step;
+          document.getElementById('tranStop').value = parsed.simDirective.stop;
+        } else if (simType === 'AC') {
+          document.getElementById('acPoints').value = parsed.simDirective.points;
+          document.getElementById('acStart').value = parsed.simDirective.start;
+          document.getElementById('acStop').value = parsed.simDirective.stop;
+        } else if (simType === 'DC') {
+          document.getElementById('dcSource').value = parsed.simDirective.source;
+          document.getElementById('dcStart').value = parsed.simDirective.start;
+          document.getElementById('dcStop').value = parsed.simDirective.stop;
+          document.getElementById('dcStep').value = parsed.simDirective.step;
+        }
+        ['TRAN', 'AC', 'DC', 'OP'].forEach(t => {
+          document.getElementById(`params-${t}`).classList.toggle('hidden', t !== simType);
+        });
+        document.getElementById('simTypeTag').textContent = `.${simType}`;
+        document.getElementById('scopeTitle').textContent = simType === 'AC' ? 'DIAGRAMA DE BODE (dB / FASE)' : 'OSCILOSCOPIO DIGITAL';
+      }
+    } else {
+      updateTopologyAndNetlist();
+      if (!Object.values(APP.nodeMap).includes('0')) {
+        showToast('Falta conectar una referencia a Tierra (GND) en el circuito', true);
+        return;
+      }
+      circuit = buildCircuitElementsFromSchematic();
+    }
+
+    if (circuit.numNodes === 0) {
+      showToast('Conecta al menos un componente y referencia a Tierra (GND)', true);
+      return;
+    }
+
+    const config = {
+      simType,
+      ambientTempC: getAmbientTempC(),
+      tranStop: document.getElementById('tranStop').value,
+      tranStep: document.getElementById('tranStep').value,
+      tranMethod: document.getElementById('tranMethod').value,
+      acStart: document.getElementById('acStart').value,
+      acStop: document.getElementById('acStop').value,
+      acPoints: document.getElementById('acPoints').value,
+      dcSource: document.getElementById('dcSource').value,
+      dcStart: document.getElementById('dcStart').value,
+      dcStop: document.getElementById('dcStop').value,
+      dcStep: document.getElementById('dcStep').value
+    };
+
+    const { opSol, simResult, nonConvergedCount } = runCircuitAnalysis(circuit, config);
+    APP.simResult = simResult;
+
+    APP.lastOpVoltages = { '0': 0 };
+    circuit.nodeNames.forEach((nName, idx) => {
+      APP.lastOpVoltages[nName] = opSol.x[idx] || 0;
+    });
+
+    const opLines = [`=== Punto de Operación DC (.OP) [Iteraciones: ${opSol.iters}] ===`];
+    circuit.nodeNames.forEach((nName, idx) => {
+      opLines.push(`V(${nName}) = ${formatSI(opSol.x[idx], 'V', 4)}`);
+    });
+    for (const el of circuit.elements) {
+      if (el.type === 'V' || el.type === 'L') {
+        const cur = opSol.x[circuit.numNodes + el.branch] || 0;
+        opLines.push(`I(${el.name}) = ${formatSI(cur, 'A', 4)}`);
+      }
+    }
+    document.getElementById('opResultsText').textContent = opLines.join('\n');
+    updateNodeListSummary();
+
+    if (APP.probes.length === 0 && circuit.nodeNames.length > 0) {
+      autoCreateInitialProbes(circuit.nodeNames);
+    }
+
+    const badge = document.getElementById('simStatusBadge');
+    badge.classList.remove('hidden');
+    badge.classList.add('flex');
+    if (nonConvergedCount > 0) {
+      badge.classList.remove('border-emerald-500/30', 'text-emerald-400');
+      badge.classList.add('border-amber-500/40', 'text-amber-300');
+      document.getElementById('simStatusText').textContent = `.${simType} (${nonConvergedCount} pasos sin conv.)`;
+      showToast(`Advertencia: ${nonConvergedCount} paso(s) no alcanzaron convergencia exacta`, true);
+    } else {
+      badge.classList.remove('border-amber-500/40', 'text-amber-300');
+      badge.classList.add('border-emerald-500/30', 'text-emerald-400');
+      document.getElementById('simStatusText').textContent = `Simulación .${simType} OK`;
+    }
+
+    updateChannelChips();
+    renderSchematic();
+    renderOscilloscope();
+  } catch (err) {
+    console.error(err);
+    showToast(`Error en simulación: ${err.message}`, true);
+  }
+}
+
+function switchInspectorTab(target) {
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === target);
+    b.classList.remove('text-cyan-400');
+  });
+  ['props', 'libs', 'sim', 'netlist'].forEach(t => {
+    document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== target);
+  });
+}
+
+function deleteLibraryEntry(name, isSubckt) {
+  const editor = document.getElementById('spiceLibraryEditor');
+  const lines = editor.value.split(/\r?\n/);
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const out = [];
+  if (isSubckt) {
+    let skipping = false;
+    const startRe = new RegExp(`^\\s*\\.SUBCKT\\s+${esc}\\b`, 'i');
+    for (let i = 0; i < lines.length; i++) {
+      if (!skipping && startRe.test(lines[i])) {
+        if (out.length > 0 && /^\s*\*\s*@others\b/i.test(out[out.length - 1])) out.pop();
+        skipping = true;
+        continue;
+      }
+      if (skipping) {
+        if (/^\s*\.ENDS\b/i.test(lines[i])) skipping = false;
+        continue;
+      }
+      out.push(lines[i]);
+    }
+  } else {
+    let skippingCont = false;
+    const modRe = new RegExp(`^\\s*\\.MODEL\\s+${esc}\\b`, 'i');
+    for (const line of lines) {
+      if (modRe.test(line)) {
+        skippingCont = true;
+        continue;
+      }
+      if (skippingCont) {
+        if (/^\s*\+/.test(line)) continue;
+        skippingCont = false;
+      }
+      out.push(line);
+    }
+  }
+  loadAndApplyLibraryText(out.join('\n').replace(/\n{3,}/g, '\n\n').trim(), true);
+  showToast(`Eliminado del catálogo: ${name}`);
+}
+
+function renderParsedModelsCatalog() {
+  const container = document.getElementById('parsedModelsList');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const filterType = APP.libFilterType;
+  if (filterType) {
+    const bar = document.createElement('div');
+    bar.className = 'flex items-center justify-between bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-2 py-1 text-[10px] mb-1';
+    bar.innerHTML = `
+      <span class="text-cyan-300 font-semibold">Filtrado por: ${filterType}</span>
+      <button id="btnClearLibFilter" class="text-slate-300 hover:text-white underline">Ver todos</button>
+    `;
+    container.appendChild(bar);
+    bar.querySelector('#btnClearLibFilter').addEventListener('click', () => {
+      APP.libFilterType = null;
+      renderParsedModelsCatalog();
+    });
+  }
+
+  const subCompat = ['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'SUBCKT'];
+  const q = (APP.libSearchQuery || '').trim().toLowerCase();
+  const subList = Object.values(APP.spiceSubckts).filter(s => {
+    if (filterType === 'SUBCKT') {
+      if (!s.isOthers) return false;
+    } else if (filterType && !(subCompat.includes(filterType) && (!s.compatType || s.compatType === filterType))) {
+      return false;
+    }
+    if (!q) return true;
+    return s.name.toLowerCase().includes(q) || (s.compatType || '').toLowerCase().includes(q) || s.pins.join(' ').toLowerCase().includes(q);
+  });
+  const modList = Object.values(APP.spiceModels).filter(m => {
+    if (filterType && m.type !== filterType) return false;
+    if (!q) return true;
+    const paramStr = Object.entries(m.params).map(([k, v]) => `${k}=${v}`).join(' ').toLowerCase();
+    return m.name.toLowerCase().includes(q) || m.type.toLowerCase().includes(q) || paramStr.includes(q);
+  });
+
+  if (subList.length === 0 && modList.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'text-slate-500 italic text-[11px]';
+    empty.textContent = (filterType || q)
+      ? `No hay modelos compatibles${filterType ? ' con ' + filterType : ''}${q ? ' para "' + APP.libSearchQuery.trim() + '"' : ''}.`
+      : 'No hay modelos .MODEL o .SUBCKT válidos cargados.';
+    container.appendChild(empty);
+    return;
+  }
+
+  const onSelectCatalogItem = (modelName, modelType) => {
+    const targetType = COMPONENT_DEFS[modelType] ? modelType : APP.placeType;
+    if (targetType && COMPONENT_DEFS[targetType]) {
+      APP.tool = 'place';
+      APP.placeType = targetType;
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+      const leftBtn = document.querySelector(`.tool-btn[data-comp="${targetType}"]`);
+      if (leftBtn) leftBtn.classList.add('active');
+      document.getElementById('hudMode').textContent = `COLOCAR: ${COMPONENT_DEFS[targetType].short} (${modelName})`;
+    }
+    APP.placeModel = modelName;
+    if (APP.selectedType === 'comp' && APP.selectedId) {
+      const comp = APP.components.find(c => c.id === APP.selectedId);
+      if (comp && (!targetType || comp.type === targetType)) {
+        saveHistory();
+        applyModelToComponent(comp, modelName);
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+      }
+    }
+    renderSchematic();
+    renderParsedModelsCatalog();
+    showToast(`Seleccionado para colocar: ${modelName}`);
+  };
+
+  subList.forEach(s => {
+    const isActive = APP.placeModel === s.name;
+    const card = document.createElement('div');
+    card.className = `bg-lab-surface/80 border ${isActive ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-purple-500/40 hover:border-purple-400'} rounded-lg p-2 space-y-0.5 cursor-pointer transition`;
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-1">
+        <span class="font-bold text-purple-300 truncate">${s.name}</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 border border-purple-500/40">${s.isOthers ? 'Others' : '.SUBCKT ' + (s.compatType || s.pins.length + 'P')}</span>
+          <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
+        </div>
+      </div>
+      <div class="text-[10px] text-slate-400 truncate">${s.lines.length} elementos internos · Pines: ${s.pins.join(', ')}</div>
+    `;
+    card.querySelector('.btn-del-lib').addEventListener('click', e => {
+      e.stopPropagation();
+      deleteLibraryEntry(s.name, true);
+    });
+    card.addEventListener('click', () => onSelectCatalogItem(s.name, s.isOthers ? 'SUBCKT' : (s.compatType || APP.placeType)));
+    container.appendChild(card);
+  });
+
+  modList.forEach(m => {
+    const isActive = APP.placeModel === m.name;
+    const paramSummary = Object.entries(m.params).map(([k, v]) => `${k}=${v}`).join(' ');
+    const card = document.createElement('div');
+    card.className = `bg-lab-surface/80 border ${isActive ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-lab-border hover:border-cyan-500/50'} rounded-lg p-2 space-y-0.5 cursor-pointer transition`;
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-1">
+        <span class="font-bold text-cyan-300 truncate">${m.name}</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700">${m.type}</span>
+          <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
+        </div>
+      </div>
+      <div class="text-[10px] text-slate-400 truncate" title="${paramSummary}">${paramSummary}</div>
+    `;
+    card.querySelector('.btn-del-lib').addEventListener('click', e => {
+      e.stopPropagation();
+      deleteLibraryEntry(m.name, false);
+    });
+    card.addEventListener('click', () => onSelectCatalogItem(m.name, m.type));
+    container.appendChild(card);
+  });
+}
+
+function undoHistory() {
+  if (APP.history.length === 0) return;
+  const prev = JSON.parse(APP.history.pop());
+  APP.components = prev.components;
+  APP.wires = prev.wires;
+  APP.probes = prev.probes;
+  selectEntity(null, null);
+  updateTopologyAndNetlist();
+  updateChannelChips();
+  renderSchematic();
+  renderOscilloscope();
+  showToast('Acción deshecha');
+}
+
+function setTool(toolName, compType = null) {
+  APP.tool = toolName;
+  APP.placeType = compType;
+  APP.placeModel = null;
+  APP.placeRotation = 0;
+  APP.placeFlipX = false;
+  APP.placeFlipY = false;
+  APP.wireStart = null;
+  APP.wirePreviewEnd = null;
+
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+  if (toolName === 'place' && compType) {
+    const btn = document.querySelector(`.tool-btn[data-comp="${compType}"]`);
+    if (btn) btn.classList.add('active');
+    document.getElementById('hudMode').textContent = `COLOCAR: ${COMPONENT_DEFS[compType].short}`;
+    APP.libFilterType = compType;
+    switchInspectorTab('libs');
+    renderParsedModelsCatalog();
+  } else {
+    const btn = document.querySelector(`.tool-btn[data-tool="${toolName}"]`);
+    if (btn) btn.classList.add('active');
+    const labels = { select: 'SELECCIÓN', wire: 'CABLEADO [W]', probe: `SONDA ${APP.probeMode} [P]` };
+    document.getElementById('hudMode').textContent = `MODO: ${labels[toolName] || toolName.toUpperCase()}`;
+  }
+  renderSchematic();
+}
+
+function generateNextDesignator(type) {
+  const def = COMPONENT_DEFS[type];
+  if (type === 'GND') return 'GND';
+  const prefix = def.prefix;
+  let idx = 1;
+  const existing = new Set(APP.components.map(c => c.name));
+  while (existing.has(`${prefix}${idx}`)) idx++;
+  return `${prefix}${idx}`;
+}
+
+function selectEntity(type, id) {
+  APP.selectedType = type;
+  APP.selectedId = id;
+  if (type === 'comp' && id && APP.tool === 'select') {
+    switchInspectorTab('props');
+  }
+  renderPropertyInspector();
+  renderSchematic();
+}
+
+function rotateSelectedOrGhost() {
+  if (APP.tool === 'place') {
+    APP.placeRotation = (APP.placeRotation + 90) % 360;
+    renderSchematic();
+    return;
+  }
+  if (APP.selectedType === 'comp' && APP.selectedId) {
+    const comp = APP.components.find(c => c.id === APP.selectedId);
+    if (comp) {
+      saveHistory();
+      comp.rotation = ((comp.rotation || 0) + 90) % 360;
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    }
+  }
+}
+
+function mirrorSelectedOrGhost(axis) {
+  const key = axis === 'x' ? 'flipX' : 'flipY';
+  if (APP.tool === 'place') {
+    if (axis === 'x') APP.placeFlipX = !APP.placeFlipX;
+    else APP.placeFlipY = !APP.placeFlipY;
+    renderSchematic();
+    return;
+  }
+  if (APP.selectedType === 'comp' && APP.selectedId) {
+    const comp = APP.components.find(c => c.id === APP.selectedId);
+    if (comp) {
+      saveHistory();
+      comp[key] = !comp[key];
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    }
+  }
+}
+
+function deleteSelected() {
+  if (!APP.selectedId) return;
+  saveHistory();
+  if (APP.selectedType === 'comp') {
+    APP.components = APP.components.filter(c => c.id !== APP.selectedId);
+  } else if (APP.selectedType === 'wire') {
+    APP.wires = APP.wires.filter(w => w.id !== APP.selectedId);
+  } else if (APP.selectedType === 'probe') {
+    APP.probes = APP.probes.filter(p => p.id !== APP.selectedId);
+    updateChannelChips();
+  }
+  selectEntity(null, null);
+  updateTopologyAndNetlist();
+  renderSchematic();
+  renderOscilloscope();
+}
+
+function buildComponentPalette() {
+  const list = document.getElementById('componentPaletteList');
+  list.innerHTML = '';
+  Object.entries(COMPONENT_DEFS).forEach(([type, def]) => {
+    if (def.hiddenFromMainPalette) return;
+    const btn = document.createElement('button');
+    btn.dataset.comp = type;
+    btn.title = `${def.label} (${def.category})`;
+    btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
+    btn.innerHTML = `
+      <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:${def.color}; border-color:${def.color}55; background:${def.color}15">
+        ${def.short.slice(0, 4)}
+      </span>
+      <div class="hidden sm:block overflow-hidden">
+        <div class="text-xs font-medium truncate text-slate-200">${def.label}</div>
+        <div class="text-[10px] text-slate-500">${def.category}</div>
+      </div>
+    `;
+    btn.addEventListener('click', () => setTool('place', type));
+    list.appendChild(btn);
+  });
+
+  const othersList = Object.values(APP.spiceSubckts).filter(s => s.isOthers);
+  if (othersList.length > 0) {
+    const hdr = document.createElement('div');
+    hdr.className = 'pt-2 pb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-purple-400 border-t border-lab-border mt-2 hidden sm:block';
+    hdr.textContent = 'Others';
+    list.appendChild(hdr);
+
+    othersList.forEach(s => {
+      const btn = document.createElement('button');
+      btn.dataset.comp = 'SUBCKT';
+      btn.dataset.subckt = s.name;
+      btn.title = `${s.name} (Others · ${s.pins.length} pines)`;
+      btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
+      btn.innerHTML = `
+        <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:#a855f7; border-color:#a855f755; background:#a855f715">
+          IC
+        </span>
+        <div class="hidden sm:block overflow-hidden">
+          <div class="text-xs font-medium truncate text-purple-200">${s.name}</div>
+          <div class="text-[10px] text-slate-500">Others (${s.pins.length}P)</div>
+        </div>
+      `;
+      btn.addEventListener('click', () => {
+        setTool('place', 'SUBCKT');
+        APP.placeModel = s.name;
+        document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('hudMode').textContent = `COLOCAR: ${s.name}`;
+        renderParsedModelsCatalog();
+        renderSchematic();
+      });
+      list.appendChild(btn);
+    });
+  }
+}
+
+function renderPropertyInspector() {
+  const noSel = document.getElementById('noSelectionMsg');
+  const editor = document.getElementById('componentEditor');
+  const fieldsBox = document.getElementById('propFieldsContainer');
+
+  if (APP.selectedType !== 'comp' || !APP.selectedId) {
+    noSel.classList.remove('hidden');
+    editor.classList.add('hidden');
+    return;
+  }
+
+  const comp = APP.components.find(c => c.id === APP.selectedId);
+  if (!comp) {
+    noSel.classList.remove('hidden');
+    editor.classList.add('hidden');
+    return;
+  }
+
+  noSel.classList.add('hidden');
+  editor.classList.remove('hidden');
+
+  const def = COMPONENT_DEFS[comp.type];
+  const pins = getComponentWorldPins(comp);
+  const nodeLabels = pins.map(p => `${p.name}:${APP.nodeMap[pointKey(p.x, p.y)] || '?'}`).join(', ');
+  document.getElementById('propCompTitle').textContent = `${def.label} (${comp.name})`;
+  document.getElementById('propCompNodes').textContent = `Nodos: ${nodeLabels}`;
+
+  fieldsBox.innerHTML = '';
+
+  const addField = (label, key, type = 'text', options = []) => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">${label}</label>`;
+    if (type === 'select') {
+      const sel = document.createElement('select');
+      sel.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none';
+      options.forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o.val;
+        opt.textContent = o.label;
+        if (comp.props[key] === o.val) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', () => {
+        saveHistory();
+        comp.props[key] = sel.value;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      });
+      wrap.appendChild(sel);
+    } else {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = key === '__name' ? comp.name : (comp.props[key] ?? '');
+      inp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
+      inp.addEventListener('change', () => {
+        saveHistory();
+        if (key === '__name') {
+          comp.name = inp.value.trim() || comp.name;
+        } else {
+          comp.props[key] = inp.value.trim();
+        }
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      });
+      wrap.appendChild(inp);
+    }
+    fieldsBox.appendChild(wrap);
+  };
+
+  if (comp.type !== 'GND') {
+    addField('Designador (Nombre SPICE)', '__name');
+  }
+
+  const addModelSelector = (filterTypes) => {
+    const matchingSubs = Object.values(APP.spiceSubckts).filter(s => !s.compatType || filterTypes.includes(s.compatType));
+    const matchingModels = Object.values(APP.spiceModels).filter(m => filterTypes.includes(m.type));
+    const options = [
+      ...matchingSubs.map(s => ({ val: s.name, label: `${s.name} (.SUBCKT ${s.compatType || s.pins.length + 'P'})` })),
+      ...matchingModels.map(m => ({ val: m.name, label: `${m.name} (.MODEL ${m.type})` }))
+    ];
+    if (comp.props.model && !options.some(o => o.val === comp.props.model)) {
+      options.unshift({ val: comp.props.model, label: `${comp.props.model} (Personalizado)` });
+    }
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<label class="block text-[11px] text-cyan-300 font-semibold mb-1">Asignar Librería (.MODEL)</label>`;
+    const sel = document.createElement('select');
+    sel.className = 'w-full bg-lab-surface border border-cyan-500/40 rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
+    options.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.val;
+      opt.textContent = o.label;
+      if (comp.props.model === o.val) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', () => {
+      saveHistory();
+      applyModelToComponent(comp, sel.value);
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      showToast(`Modelo ${sel.value} asignado a ${comp.name}`);
+    });
+    wrap.appendChild(sel);
+    fieldsBox.appendChild(wrap);
+  };
+
+  if (comp.type === 'R') {
+    addField('Resistencia (Ω)', 'value');
+  } else if (comp.type === 'C') {
+    addField('Capacitancia (F)', 'value');
+  } else if (comp.type === 'L') {
+    addModelSelector(['L']);
+    addField('Inductancia L (H)', 'value');
+    addField('Resistencia Serie Devanado ESR (Ω)', 'esr');
+    addField('Corriente Saturación Núcleo ISAT (A)', 'isat');
+  } else if (comp.type === 'XFMR') {
+    addModelSelector(['XFMR']);
+    addField('Inductancia Primario LP (H)', 'lp');
+    addField('Inductancia Secundario LS (H)', 'ls');
+    addField('Factor Acoplamiento K (0..1)', 'k');
+    addField('Resistencia Primario RP (Ω)', 'rp');
+    addField('Resistencia Secundario RS (Ω)', 'rs');
+  } else if (comp.type === 'I') {
+    addField('Corriente DC (A)', 'dc');
+    addField('Magnitud AC (A)', 'acMag');
+  } else if (comp.type === 'SW') {
+    addField('Estado del Interruptor', 'state', 'select', [
+      { val: 'CLOSED', label: 'Cerrado (ON)' },
+      { val: 'OPEN', label: 'Abierto (OFF)' }
+    ]);
+    addField('Resistencia ON (Ω)', 'rOn');
+    addField('Resistencia OFF (Ω)', 'rOff');
+  } else if (['V', 'VAC', 'VPULSE', 'V1P'].includes(comp.type)) {
+    addField('Tipo de Onda', 'wave', 'select', [
+      { val: 'DC', label: 'Continua (DC)' },
+      { val: 'SIN', label: 'Senoidal (SIN)' },
+      { val: 'PULSE', label: 'Pulso / Cuadrada (PULSE)' }
+    ]);
+    addField('Voltaje DC / Offset (V)', 'dc');
+    addField('Magnitud AC Análisis Bode (V)', 'acMag');
+    if (comp.props.wave === 'SIN') {
+      addField('Offset Senoidal (V)', 'sinOffset');
+      addField('Amplitud Pico (V)', 'sinAmp');
+      addField('Frecuencia (Hz)', 'sinFreq');
+    } else if (comp.props.wave === 'PULSE') {
+      addField('Nivel Bajo V1 (V)', 'pulseV1');
+      addField('Nivel Alto V2 (V)', 'pulseV2');
+      addField('Frecuencia (Hz)', 'pulseFreq');
+      addField('Ciclo de Trabajo (%)', 'pulseDuty');
+    }
+  } else if (comp.type === 'ELOAD') {
+    addField('Modo / Curva de Carga', 'mode', 'select', [
+      { val: 'CC', label: 'Fija: Corriente Constante (CC)' },
+      { val: 'CR', label: 'Fija: Resistencia Constante (CR)' },
+      { val: 'CP', label: 'Fija: Potencia Constante (CP)' },
+      { val: 'EXP', label: 'Curva Exponencial: I0·(e^(V/Vs)-1)' },
+      { val: 'LOG', label: 'Curva Logarítmica: I0·ln(1+V/Vs)' },
+      { val: 'POLY', label: 'Curva Polinómica: I0 + k1·V + k2·V²' }
+    ]);
+    const m = comp.props.mode || 'CC';
+    if (m === 'CC') addField('Corriente Fija Iset (A)', 'iSet');
+    else if (m === 'CR') addField('Resistencia Fija Rset (Ω)', 'rSet');
+    else if (m === 'CP') addField('Potencia Fija Pset (W)', 'pSet');
+    else if (m === 'EXP' || m === 'LOG') {
+      addField('Corriente Escala I0 (A)', 'i0');
+      addField('Voltaje Escala Vscale (V)', 'vScale');
+    } else if (m === 'POLY') {
+      addField('Corriente Base I0 (A)', 'i0');
+      addField('Pendiente Lineal k1 (A/V)', 'k1');
+      addField('Término Cuadrático k2 (A/V²)', 'k2');
+    }
+  } else if (['D', 'DZ', 'DS', 'TVS'].includes(comp.type)) {
+    addModelSelector([comp.type]);
+    if (comp.type === 'TVS') {
+      addField('Polaridad Supresión', 'dir', 'select', [
+        { val: 'BI', label: 'Bidireccional (±BV)' },
+        { val: 'UNI', label: 'Unidireccional (+0.7V / -BV)' }
+      ]);
+      addField('Tensión Sujeción / Ruptura BV (V)', 'bv');
+      addField('Corriente Prueba Ruptura IBV (A)', 'ibv');
+      addField('Resistencia Dinámica Rs (Ω)', 'rs');
+    } else if (comp.type === 'DZ') {
+      addField('Tensión Zener Nominal BV (V)', 'bv');
+      addField('Corriente Prueba Zener IBV (A)', 'ibv');
+      addField('Impedancia Dinámica Zz / Rs (Ω)', 'rs');
+      addField('Corriente Saturación Is (A)', 'is');
+    } else {
+      addField('Corriente Saturación Is (A)', 'is');
+      addField('Coeficiente Emisión N', 'n');
+      addField('Tensión Ruptura Inversa BV (V)', 'bv');
+      addField('Resistencia Serie Rs (Ω)', 'rs');
+    }
+  } else if (comp.type === 'NPN' || comp.type === 'PNP') {
+    addModelSelector([comp.type]);
+    addField('Ganancia Corriente Beta (Bf)', 'bf');
+    addField('Corriente Saturación Is (A)', 'is');
+    addField('Tensión Early VAF (V)', 'vaf');
+  } else if (comp.type === 'NMOS' || comp.type === 'PMOS') {
+    addModelSelector([comp.type]);
+    addField('Voltaje Umbral VTO (V)', 'vto');
+    addField('Transconductancia KP (A/V²)', 'kp');
+    addField('Modulación Canal LAMBDA (1/V)', 'lambda');
+    addField('Ancho Canal W', 'w');
+    addField('Largo Canal L', 'l');
+  } else if (comp.type === 'OPAMP') {
+    addModelSelector(['OPAMP']);
+    addField('Ganancia Lazo Abierto (Aol)', 'gain');
+    addField('Tensión Saturación ±Vsat (V)', 'vSat');
+  } else if (comp.type === 'SUBCKT') {
+    const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
+    if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);
+  }
+}
+
+function updateChannelChips() {
+  const box = document.getElementById('channelChips');
+  box.innerHTML = '';
+  APP.probes.forEach(pr => {
+    const chip = document.createElement('div');
+    chip.title = pr.visible
+      ? 'Clic para ocultar traza en el osciloscopio (se elimina desde el esquema)'
+      : 'Clic para mostrar traza en el osciloscopio';
+    chip.className = `flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono cursor-pointer transition ${pr.visible ? 'opacity-100' : 'opacity-40 line-through'}`;
+    chip.style.borderColor = pr.color;
+    chip.style.backgroundColor = pr.color + '18';
+    chip.style.color = pr.color;
+    chip.innerHTML = `
+      <span class="w-2 h-2 rounded-full" style="background:${pr.color}; opacity:${pr.visible ? 1 : 0.4}"></span>
+      <span>${pr.label || `V(${pr.nodeName})`}</span>
+    `;
+    chip.addEventListener('click', () => {
+      pr.visible = !pr.visible;
+      updateChannelChips();
+      renderSchematic();
+      renderOscilloscope();
+    });
+    box.appendChild(chip);
+  });
+}
+
+function loadAndApplyLibraryText(text, notify = true) {
+  document.getElementById('spiceLibraryEditor').value = text;
+  const parsed = parseSpiceLibraryText(text);
+  APP.spiceModels = parsed.models;
+  APP.spiceSubckts = parsed.subckts;
+  buildComponentPalette();
+  renderParsedModelsCatalog();
+  for (const comp of APP.components) {
+    if (comp.props?.model && (APP.spiceSubckts[comp.props.model] || APP.spiceModels[comp.props.model])) {
+      applyModelToComponent(comp, comp.props.model);
+    }
+  }
+  renderPropertyInspector();
+  updateTopologyAndNetlist();
+  if (notify) {
+    const total = Object.keys(APP.spiceModels).length + Object.keys(APP.spiceSubckts).length;
+    showToast(`Librería aplicada (${total} modelos/subcircuitos cargados)`);
+    if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+  }
+}
+
+function updateSimParamVisibility() {
+  const val = document.getElementById('simAnalysisType').value;
+  ['TRAN', 'AC', 'DC', 'OP'].forEach(t => {
+    document.getElementById(`params-${t}`).classList.toggle('hidden', t !== val);
+  });
+  document.getElementById('simTypeTag').textContent = `.${val}`;
+  document.getElementById('scopeTitle').textContent = val === 'AC' ? 'DIAGRAMA DE BODE (dB / FASE)' : 'OSCILOSCOPIO DIGITAL';
+  updateTopologyAndNetlist();
+}
+
+function loadPreset(presetKey) {
+  const preset = PRESET_CIRCUITS[presetKey];
+  if (!preset) return;
+
+  APP.components = JSON.parse(JSON.stringify(preset.components));
+  APP.wires = JSON.parse(JSON.stringify(preset.wires));
+  APP.probes = JSON.parse(JSON.stringify(preset.probes));
+  APP.selectedId = null;
+  APP.selectedType = null;
+
+  document.getElementById('simAnalysisType').value = preset.simType || 'TRAN';
+  updateSimParamVisibility();
+
+  if (preset.tranStop) document.getElementById('tranStop').value = preset.tranStop;
+  if (preset.tranStep) document.getElementById('tranStep').value = preset.tranStep;
+  if (preset.acStart) document.getElementById('acStart').value = preset.acStart;
+  if (preset.acStop) document.getElementById('acStop').value = preset.acStop;
+  if (preset.dcSource) document.getElementById('dcSource').value = preset.dcSource;
+  if (preset.dcStart) document.getElementById('dcStart').value = preset.dcStart;
+  if (preset.dcStop) document.getElementById('dcStop').value = preset.dcStop;
+  if (preset.dcStep) document.getElementById('dcStep').value = preset.dcStep;
+
+  renderPropertyInspector();
+  updateTopologyAndNetlist();
+  fitSchematicToView();
+  runSpiceSimulation();
+}
+
+function resizeCanvases() {
+  [schemCanvas, scopeCanvas].forEach(cv => {
+    const parent = cv.parentElement;
+    if (!parent) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = parent.getBoundingClientRect();
+    cv.width = rect.width * dpr;
+    cv.height = rect.height * dpr;
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  });
+  renderSchematic();
+  renderOscilloscope();
+}
+
+// Eventos Canvas Esquemático
+schemCanvas.addEventListener('mousedown', e => {
+  const rect = schemCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const world = screenToWorld(sx, sy);
+  const wx = snapToGrid(world.x);
+  const wy = snapToGrid(world.y);
+
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    APP.panning = true;
+    APP.panStart = { x: e.clientX - APP.camera.x, y: e.clientY - APP.camera.y };
+    return;
+  }
+  if (e.button !== 0) return;
+
+  if (APP.tool === 'place' && APP.placeType) {
+    saveHistory();
+    const newComp = {
+      id: 'comp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      type: APP.placeType,
+      name: generateNextDesignator(APP.placeType),
+      x: wx,
+      y: wy,
+      rotation: APP.placeRotation,
+      flipX: APP.placeFlipX,
+      flipY: APP.placeFlipY,
+      props: JSON.parse(JSON.stringify(COMPONENT_DEFS[APP.placeType].defaultProps))
+    };
+    if (APP.placeModel) {
+      applyModelToComponent(newComp, APP.placeModel);
+      if (APP.placeType === 'SUBCKT' && APP.spiceSubckts[APP.placeModel]) {
+        newComp.props.pins = [...APP.spiceSubckts[APP.placeModel].pins];
+      }
+    }
+    APP.components.push(newComp);
+    updateTopologyAndNetlist();
+    selectEntity('comp', newComp.id);
+    renderSchematic();
+    return;
+  }
+
+  if (APP.tool === 'wire') {
+    if (!APP.wireStart) {
+      APP.wireStart = { x: wx, y: wy };
+      APP.wirePreviewEnd = { x: wx, y: wy };
+    } else {
+      saveHistory();
+      const x1 = APP.wireStart.x, y1 = APP.wireStart.y;
+      const x2 = wx, y2 = wy;
+      if (x1 !== x2) APP.wires.push({ id: 'w_' + Date.now() + '_a', x1, y1, x2, y2: y1 });
+      if (y1 !== y2) APP.wires.push({ id: 'w_' + Date.now() + '_b', x1: x2, y1, x2, y2 });
+      APP.wireStart = null;
+      APP.wirePreviewEnd = null;
+      updateTopologyAndNetlist();
+      renderSchematic();
+    }
+    return;
+  }
+
+  if (APP.tool === 'probe') {
+    const mode = APP.probeMode || 'V';
+    if (mode === 'V') {
+      const nName = getNodeAtWorldPoint(wx, wy);
+      if (!nName || nName === '0') {
+        showToast('Haz clic sobre un nodo o cable activo (no GND)', true);
+        return;
+      }
+      saveHistory();
+      const existing = APP.probes.find(p => (!p.kind || p.kind === 'V') && p.nodeName === nName);
+      if (existing) {
+        existing.visible = true;
+      } else {
+        const color = PROBE_COLORS[APP.probes.length % PROBE_COLORS.length];
+        APP.probes.push({
+          id: 'probe_' + Date.now(), x: wx, y: wy, kind: 'V', unit: 'V',
+          traceKey: nName, nodeName: nName, color, label: `V(${nName})`, visible: true
+        });
+      }
+    } else {
+      let hitComp = null;
+      for (let i = APP.components.length - 1; i >= 0; i--) {
+        const c = APP.components[i];
+        if (c.type === 'GND' || c.type === 'PORT') continue;
+        if (Math.abs(world.x - c.x) <= 34 && Math.abs(world.y - c.y) <= 34) {
+          hitComp = c;
+          break;
+        }
+      }
+      if (!hitComp) {
+        showToast(`Haz clic sobre un componente para medir ${mode === 'I' ? 'Corriente' : mode === 'P' ? 'Potencia' : 'Temperatura'}`, true);
+        return;
+      }
+      saveHistory();
+      const tKey = `${mode}(${hitComp.name})`;
+      const unit = mode === 'I' ? 'A' : mode === 'P' ? 'W' : '°C';
+      const existing = APP.probes.find(p => p.traceKey === tKey);
+      if (existing) {
+        existing.visible = true;
+      } else {
+        const color = PROBE_COLORS[APP.probes.length % PROBE_COLORS.length];
+        APP.probes.push({
+          id: 'probe_' + Date.now(), x: hitComp.x, y: hitComp.y - 16, kind: mode, unit,
+          traceKey: tKey, nodeName: hitComp.name, compName: hitComp.name, color, label: tKey, visible: true
+        });
+      }
+    }
+    updateChannelChips();
+    renderSchematic();
+    if (!APP.simResult) runSpiceSimulation();
+    else renderOscilloscope();
+    return;
+  }
+
+  let hitProbe = null;
+  for (let i = APP.probes.length - 1; i >= 0; i--) {
+    const pr = APP.probes[i];
+    if (Math.hypot(world.x - pr.x, world.y - pr.y) <= 10) {
+      hitProbe = pr;
+      break;
+    }
+  }
+  if (hitProbe) { selectEntity('probe', hitProbe.id); return; }
+
+  let hitComp = null;
+  for (let i = APP.components.length - 1; i >= 0; i--) {
+    const c = APP.components[i];
+    if (Math.abs(world.x - c.x) <= 32 && Math.abs(world.y - c.y) <= 32) {
+      hitComp = c;
+      break;
+    }
+  }
+  if (hitComp) {
+    APP.dragSnapshot = JSON.stringify({ components: APP.components, wires: APP.wires, probes: APP.probes });
+    APP.dragMoved = false;
+    APP.dragging = true;
+    APP.dragOffset = { x: wx - hitComp.x, y: wy - hitComp.y };
+    selectEntity('comp', hitComp.id);
+    return;
+  }
+
+  let hitWire = null;
+  const wireTol = Math.max(8, 8 / APP.camera.zoom);
+  for (const w of APP.wires) {
+    if (isPointOnSegment(world.x, world.y, w.x1, w.y1, w.x2, w.y2, wireTol)) {
+      hitWire = w;
+      break;
+    }
+  }
+  if (hitWire) { selectEntity('wire', hitWire.id); return; }
+
+  selectEntity(null, null);
+});
+
+schemCanvas.addEventListener('mousemove', e => {
+  const rect = schemCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+
+  if (APP.panning) {
+    APP.camera.x = e.clientX - APP.panStart.x;
+    APP.camera.y = e.clientY - APP.panStart.y;
+    renderSchematic();
+    return;
+  }
+
+  const world = screenToWorld(sx, sy);
+  const wx = snapToGrid(world.x);
+  const wy = snapToGrid(world.y);
+  APP.mouseWorld = { x: wx, y: wy };
+  document.getElementById('hudCoords').textContent = `X: ${wx}, Y: ${wy}`;
+
+  const prevNet = APP.hoveredNet?.nodeName || null;
+  let foundNet = null;
+  if (!APP.dragging) {
+    const tol = Math.max(8, 8 / APP.camera.zoom);
+    for (const c of APP.components) {
+      for (const p of getComponentWorldPins(c)) {
+        if (Math.hypot(world.x - p.x, world.y - p.y) <= tol) {
+          foundNet = APP.nodeMap[pointKey(p.x, p.y)] || null;
+          if (foundNet) break;
+        }
+      }
+      if (foundNet) break;
+    }
+    if (!foundNet) {
+      for (const w of APP.wires) {
+        if (isPointOnSegment(world.x, world.y, w.x1, w.y1, w.x2, w.y2, tol)) {
+          foundNet = APP.nodeMap[pointKey(w.x1, w.y1)] || null;
+          if (foundNet) break;
+        }
+      }
+    }
+  }
+  APP.hoveredNet = foundNet ? { nodeName: foundNet, x: world.x, y: world.y } : null;
+  const hudNet = document.getElementById('hudNet');
+  if (hudNet) {
+    if (foundNet) {
+      const vVal = APP.lastOpVoltages[foundNet];
+      const vStr = vVal !== undefined ? ` (${formatSI(vVal, 'V', 3)})` : '';
+      hudNet.textContent = `| Net: ${foundNet === '0' ? '0 (GND)' : foundNet}${vStr}`;
+      hudNet.classList.remove('hidden');
+    } else {
+      hudNet.classList.add('hidden');
+    }
+  }
+
+  if (APP.dragging && APP.selectedType === 'comp' && APP.selectedId) {
+    const comp = APP.components.find(c => c.id === APP.selectedId);
+    if (comp) {
+      const nx = wx - APP.dragOffset.x;
+      const ny = wy - APP.dragOffset.y;
+      if (nx !== comp.x || ny !== comp.y) {
+        APP.dragMoved = true;
+        comp.x = nx;
+        comp.y = ny;
+        updateTopologyAndNetlist();
+        renderSchematic();
+      }
+    }
+  } else if (APP.tool === 'wire' && APP.wireStart) {
+    APP.wirePreviewEnd = { x: wx, y: wy };
+    renderSchematic();
+  } else if (APP.tool === 'place' || foundNet || prevNet) {
+    renderSchematic();
+  }
+});
+
+schemCanvas.addEventListener('mouseleave', () => {
+  if (APP.hoveredNet) {
+    APP.hoveredNet = null;
+    const hudNet = document.getElementById('hudNet');
+    if (hudNet) hudNet.classList.add('hidden');
+    renderSchematic();
+  }
+});
+
+window.addEventListener('mouseup', () => {
+  if (APP.dragging) {
+    APP.dragging = false;
+    if (APP.dragMoved && APP.dragSnapshot) {
+      APP.history.push(APP.dragSnapshot);
+      if (APP.history.length > 40) APP.history.shift();
+    }
+    APP.dragSnapshot = null;
+    APP.dragMoved = false;
+    renderPropertyInspector();
+  }
+  APP.panning = false;
+});
+
+schemCanvas.addEventListener('dblclick', e => {
+  const rect = schemCanvas.getBoundingClientRect();
+  const world = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+  const hit = APP.components.find(c => Math.abs(world.x - c.x) <= 32 && Math.abs(world.y - c.y) <= 32);
+  if (hit && hit.type === 'SW') {
+    saveHistory();
+    hit.props.state = hit.props.state === 'CLOSED' ? 'OPEN' : 'CLOSED';
+    updateTopologyAndNetlist();
+    renderPropertyInspector();
+    renderSchematic();
+    if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+    showToast(`Interruptor ${hit.name}: ${hit.props.state === 'CLOSED' ? 'CERRADO' : 'ABIERTO'}`);
+  }
+});
+
+schemCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = schemCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const newZoom = Math.max(0.35, Math.min(2.8, APP.camera.zoom * factor));
+  APP.camera.x = sx - ((sx - APP.camera.x) * newZoom) / APP.camera.zoom;
+  APP.camera.y = sy - ((sy - APP.camera.y) * newZoom) / APP.camera.zoom;
+  APP.camera.zoom = newZoom;
+  document.getElementById('hudZoom').textContent = `Zoom: ${Math.round(newZoom * 100)}%`;
+  renderSchematic();
+}, { passive: false });
+
+scopeCanvas.addEventListener('wheel', e => {
+  if (!APP.simResult || APP.simResult.xAxis.length <= 1) return;
+  e.preventDefault();
+  const rect = scopeCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const padL = 52, padR = 18;
+  const plotW = Math.max(40, rect.width - padL - padR);
+  const mxFrac = Math.max(0, Math.min(1, (sx - padL) / plotW));
+
+  const curStart = APP.scope.xStartFrac ?? 0;
+  const curEnd = APP.scope.xEndFrac ?? 1;
+  const curSpan = curEnd - curStart;
+  const anchor = curStart + mxFrac * curSpan;
+
+  const factor = e.deltaY < 0 ? 0.85 : 1.18;
+  const newSpan = Math.max(0.01, Math.min(1, curSpan * factor));
+  let newStart = anchor - mxFrac * newSpan;
+  let newEnd = newStart + newSpan;
+  if (newStart < 0) { newStart = 0; newEnd = newSpan; }
+  if (newEnd > 1) { newEnd = 1; newStart = Math.max(0, 1 - newSpan); }
+
+  APP.scope.xStartFrac = newStart;
+  APP.scope.xEndFrac = newEnd;
+  renderOscilloscope();
+}, { passive: false });
+
+scopeCanvas.addEventListener('mousemove', e => {
+  if (!APP.simResult || APP.simResult.xAxis.length === 0) return;
+  const rect = scopeCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const padL = 52, padR = 18, padT = 16, padB = 26;
+  const plotW = Math.max(40, rect.width - padL - padR);
+  const plotH = Math.max(40, rect.height - padT - padB);
+  if (sx >= padL && sx <= padL + plotW && sy >= padT && sy <= padT + plotH) {
+    APP.scope.hoverFrac = (sx - padL) / plotW;
+    APP.scope.hoverSy = sy;
+  } else {
+    APP.scope.hoverFrac = null;
+    APP.scope.hoverSy = null;
+  }
+  renderOscilloscope();
+});
+
+scopeCanvas.addEventListener('mouseleave', () => {
+  if (APP.scope.hoverFrac !== null) {
+    APP.scope.hoverFrac = null;
+    APP.scope.hoverSy = null;
+    renderOscilloscope();
+  }
+});
+
+scopeCanvas.addEventListener('mousedown', e => {
+  if (!APP.simResult || !document.getElementById('chkCursors').checked) return;
+  const rect = scopeCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const padL = 52, padR = 18;
+  const plotW = Math.max(40, rect.width - padL - padR);
+  const frac = Math.max(0, Math.min(1, (sx - padL) / plotW));
+  if (Math.abs(frac - APP.scope.cursor1) < Math.abs(frac - APP.scope.cursor2)) {
+    APP.scope.activeCursor = 1;
+    APP.scope.cursor1 = frac;
+  } else {
+    APP.scope.activeCursor = 2;
+    APP.scope.cursor2 = frac;
+  }
+  renderOscilloscope();
+});
+
+window.addEventListener('mousemove', e => {
+  if (!APP.scope.activeCursor) return;
+  const rect = scopeCanvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const padL = 52, padR = 18;
+  const plotW = Math.max(40, rect.width - padL - padR);
+  const frac = Math.max(0, Math.min(1, (sx - padL) / plotW));
+  if (APP.scope.activeCursor === 1) APP.scope.cursor1 = frac;
+  else APP.scope.cursor2 = frac;
+  renderOscilloscope();
+});
+
+window.addEventListener('mouseup', () => { APP.scope.activeCursor = null; });
+
+window.addEventListener('keydown', e => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'Escape') setTool('select');
+  else if (e.key.toLowerCase() === 'w') setTool('wire');
+  else if (e.key.toLowerCase() === 'p') setTool('probe');
+  else if (e.key.toLowerCase() === 'r' || e.code === 'Space' || e.key === ' ') {
+    e.preventDefault();
+    rotateSelectedOrGhost();
+  }
+  else if (e.key.toLowerCase() === 'x') mirrorSelectedOrGhost('x');
+  else if (e.key.toLowerCase() === 'y') mirrorSelectedOrGhost('y');
+  else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    undoHistory();
+  }
+});
+
+// Controles UI
+document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+document.querySelectorAll('.probe-mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    APP.probeMode = btn.dataset.probeMode;
+    document.querySelectorAll('.probe-mode-btn').forEach(b => {
+      const active = b.dataset.probeMode === APP.probeMode;
+      b.className = `probe-mode-btn py-1 rounded text-[10px] font-mono font-bold border ${active ? 'border-amber-400 bg-amber-400/20 text-amber-300' : 'border-lab-border bg-lab-surface text-slate-400 hover:text-white'}`;
+    });
+    setTool('probe');
+  });
+});
+
+document.getElementById('simAmbientTemp').addEventListener('change', () => {
+  APP.ambientTemp = getAmbientTempC();
+  if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+});
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => switchInspectorTab(btn.dataset.tab));
+});
+
+document.getElementById('btnParseLibs').addEventListener('click', () => {
+  loadAndApplyLibraryText(document.getElementById('spiceLibraryEditor').value, true);
+});
+
+document.getElementById('libSearchInput').addEventListener('input', e => {
+  APP.libSearchQuery = e.target.value;
+  renderParsedModelsCatalog();
+});
+
+document.getElementById('btnResetLibs').addEventListener('click', () => {
+  loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, true);
+});
+
+document.getElementById('fileLibInput').addEventListener('change', e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const current = document.getElementById('spiceLibraryEditor').value.trim();
+    const combined = `${current}\n\n* Importado desde ${file.name}\n${ev.target.result}`;
+    loadAndApplyLibraryText(combined, true);
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+document.getElementById('btnExportLibJSON').addEventListener('click', () => {
+  const payload = JSON.stringify({
+    app: 'WebSPICE Lab Library',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    rawText: document.getElementById('spiceLibraryEditor').value,
+    models: APP.spiceModels,
+    subckts: APP.spiceSubckts
+  }, null, 2);
+  triggerDownload('webspice_libreria.json', payload, 'application/json');
+  showToast('Copia de seguridad .JSON descargada');
+});
+
+document.getElementById('btnExportLibLIB').addEventListener('click', () => {
+  triggerDownload('webspice_libreria.lib', document.getElementById('spiceLibraryEditor').value, 'text/plain');
+  showToast('Copia de seguridad .LIB descargada');
+});
+
+document.getElementById('fileRestoreLibInput').addEventListener('change', e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const content = String(ev.target.result || '');
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const data = JSON.parse(content);
+        let restoredText = data.rawText;
+        if (!restoredText && (data.models || data.subckts)) {
+          const parts = ['* Librería Restaurada desde JSON'];
+          Object.values(data.models || {}).forEach(m => { if (m.raw) parts.push(m.raw); });
+          Object.values(data.subckts || {}).forEach(s => { if (s.raw) parts.push(s.raw); });
+          restoredText = parts.join('\n\n');
+        }
+        if (!restoredText) throw new Error('JSON sin datos de librería');
+        loadAndApplyLibraryText(restoredText, true);
+      } else {
+        loadAndApplyLibraryText(content, true);
+      }
+      showToast(`Librería restaurada desde ${file.name}`);
+    } catch (err) {
+      showToast(`Error al restaurar librería: ${err.message}`, true);
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+document.getElementById('simAnalysisType').addEventListener('change', () => {
+  updateSimParamVisibility();
+  runSpiceSimulation();
+});
+
+document.getElementById('presetSelect').addEventListener('change', e => loadPreset(e.target.value));
+document.getElementById('btnRunSim').addEventListener('click', () => runSpiceSimulation(false));
+document.getElementById('btnRunSimTab').addEventListener('click', () => runSpiceSimulation(false));
+document.getElementById('btnUndo').addEventListener('click', undoHistory);
+document.getElementById('btnRotate').addEventListener('click', rotateSelectedOrGhost);
+document.getElementById('btnPropRotate').addEventListener('click', rotateSelectedOrGhost);
+document.getElementById('btnDelete').addEventListener('click', deleteSelected);
+document.getElementById('btnFitView').addEventListener('click', fitSchematicToView);
+
+document.getElementById('btnClear').addEventListener('click', () => {
+  saveHistory();
+  APP.components = [];
+  APP.wires = [];
+  APP.probes = [];
+  APP.simResult = null;
+  APP.lastOpVoltages = {};
+  document.getElementById('simStatusBadge').classList.add('hidden');
+  document.getElementById('simStatusBadge').classList.remove('flex');
+  selectEntity(null, null);
+  updateChannelChips();
+  updateTopologyAndNetlist();
+  renderSchematic();
+  renderOscilloscope();
+  showToast('Esquema limpiado');
+});
+
+document.getElementById('btnZoomIn').addEventListener('click', () => {
+  APP.camera.zoom = Math.min(2.8, APP.camera.zoom * 1.2);
+  document.getElementById('hudZoom').textContent = `Zoom: ${Math.round(APP.camera.zoom * 100)}%`;
+  renderSchematic();
+});
+
+document.getElementById('btnZoomOut').addEventListener('click', () => {
+  APP.camera.zoom = Math.max(0.35, APP.camera.zoom / 1.2);
+  document.getElementById('hudZoom').textContent = `Zoom: ${Math.round(APP.camera.zoom * 100)}%`;
+  renderSchematic();
+});
+
+function setViewMode(mode) {
+  const schem = document.getElementById('schematicContainer');
+  const scope = document.getElementById('scopePanel');
+  if (mode === 'schematic') {
+    schem.classList.remove('hidden');
+    scope.classList.add('hidden');
+    scope.classList.remove('flex-1');
+    scope.classList.add('h-[42%]', 'min-h-[220px]', 'shrink-0');
+  } else if (mode === 'scope') {
+    schem.classList.add('hidden');
+    scope.classList.remove('hidden', 'h-[42%]', 'min-h-[220px]', 'shrink-0');
+    scope.classList.add('flex-1');
+  } else {
+    mode = 'both';
+    schem.classList.remove('hidden');
+    scope.classList.remove('hidden', 'flex-1');
+    scope.classList.add('h-[42%]', 'min-h-[220px]', 'shrink-0');
+  }
+  document.querySelectorAll('.view-mode-btn').forEach(b => {
+    const active = b.dataset.view === mode;
+    b.className = active
+      ? 'view-mode-btn px-2 py-1 rounded-md text-[11px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition'
+      : 'view-mode-btn px-2 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white transition';
+  });
+  resizeCanvases();
+}
+
+document.querySelectorAll('.view-mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => setViewMode(btn.dataset.view));
+});
+
+document.getElementById('btnToggleScope').addEventListener('click', () => {
+  const scopeHidden = document.getElementById('scopePanel').classList.contains('hidden');
+  setViewMode(scopeHidden ? 'both' : 'schematic');
+});
+
+document.getElementById('btnCollapseScope').addEventListener('click', () => {
+  setViewMode('schematic');
+});
+
+document.getElementById('btnToggleInspector').addEventListener('click', () => {
+  document.getElementById('rightInspector').classList.toggle('translate-x-full');
+});
+
+document.getElementById('chkCursors').addEventListener('change', renderOscilloscope);
+document.getElementById('btnScopeAuto').addEventListener('click', () => {
+  APP.scope.cursor1 = 0.25;
+  APP.scope.cursor2 = 0.75;
+  APP.scope.xStartFrac = 0;
+  APP.scope.xEndFrac = 1;
+  renderOscilloscope();
+  showToast('Escala y cursores restablecidos');
+});
+
+document.getElementById('btnAddAllProbes').addEventListener('click', () => {
+  const nodes = Array.from(new Set(Object.values(APP.nodeMap))).filter(n => n !== '0');
+  APP.probes = [];
+  autoCreateInitialProbes(nodes);
+  updateChannelChips();
+  updateNodeListSummary();
+  renderSchematic();
+  renderOscilloscope();
+});
+
+document.getElementById('btnCopyNetlist').addEventListener('click', () => {
+  const ta = document.getElementById('netlistEditor');
+  ta.select();
+  document.execCommand('copy');
+  showToast('Netlist SPICE copiado al portapapeles');
+});
+
+document.getElementById('btnRunCustomNetlist').addEventListener('click', () => runSpiceSimulation(true));
+
+const ioModal = document.getElementById('ioModal');
+document.getElementById('btnExportModal').addEventListener('click', () => {
+  ioModal.classList.remove('hidden');
+  ioModal.classList.add('flex');
+});
+document.getElementById('btnCloseModal').addEventListener('click', () => {
+  ioModal.classList.add('hidden');
+  ioModal.classList.remove('flex');
+});
+
+document.getElementById('btnDownloadJSON').addEventListener('click', () => {
+  const payload = JSON.stringify({
+    app: 'WebSPICE Lab',
+    components: APP.components,
+    wires: APP.wires,
+    probes: APP.probes
+  }, null, 2);
+  triggerDownload('circuito_webspice.json', payload, 'application/json');
+  showToast('Archivo JSON descargado');
+});
+
+function makeTinaCompatibleNetlist(text) {
+  const renameMap = {};
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/^\s*\.(?:MODEL|SUBCKT)\s+([^\s(]+)/i);
+    if (m) {
+      const orig = m[1].trim();
+      if (/^[0-9]/.test(orig) || orig.includes('.')) {
+        const safe = (/^[0-9]/.test(orig) ? 'M_' : '') + orig.replace(/[^A-Za-z0-9_]/g, '_');
+        renameMap[orig] = safe;
+      }
+    }
+  }
+  const entries = Object.entries(renameMap);
+  let out = text;
+  for (const [orig, safe] of entries) {
+    const esc = orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(^|[\\s,(])${esc}(?=$|[\\s,)])`, 'gm'), `$1${safe}`);
+  }
+
+  const probeExprs = [];
+  for (const pr of APP.probes) {
+    if (!pr.visible) continue;
+    if (!pr.kind || pr.kind === 'V') {
+      if (pr.nodeName && pr.nodeName !== '0') probeExprs.push(`V(${pr.nodeName})`);
+    } else if (pr.kind === 'I' && pr.compName) {
+      probeExprs.push(`I(${pr.compName})`);
+    }
+  }
+  const uniqueProbes = Array.from(new Set(probeExprs));
+  if (uniqueProbes.length > 0) {
+    const commentLine = `* Sondas activas WebSPICE: ${uniqueProbes.join(' ')}`;
+    if (/^\s*\.END\b/im.test(out)) {
+      out = out.replace(/^\s*\.END\b/im, `${commentLine}\n.END`);
+    } else {
+      out += `\n${commentLine}\n.END`;
+    }
+  }
+  return out;
+}
+
+document.getElementById('btnDownloadCIR').addEventListener('click', () => {
+  const tinaNetlist = makeTinaCompatibleNetlist(document.getElementById('netlistEditor').value);
+  triggerDownload('circuito_webspice.cir', tinaNetlist, 'text/plain');
+  showToast('Netlist .CIR compatible con TINA descargado');
+});
+
+document.getElementById('btnSaveAsSubckt').addEventListener('click', () => {
+  const rawName = (document.getElementById('subcktNameInput').value || '').trim().replace(/[^A-Za-z0-9_]/g, '_');
+  if (!rawName) {
+    showToast('Escribe un nombre válido para el bloque .SUBCKT', true);
+    return;
+  }
+  updateTopologyAndNetlist();
+  const ports = APP.components.filter(c => c.type === 'PORT');
+  const pinNames = [];
+  const nodeToPin = {};
+  if (ports.length > 0) {
+    ports.forEach(pt => {
+      const wPin = getComponentWorldPins(pt)[0];
+      const nName = wPin ? APP.nodeMap[pointKey(wPin.x, wPin.y)] : null;
+      if (nName && !nodeToPin[nName]) {
+        const cleanPin = (pt.name || 'P').replace(/\s+/g, '_');
+        pinNames.push(cleanPin);
+        nodeToPin[nName] = cleanPin;
+      }
+    });
+  } else {
+    const activeNodes = Array.from(new Set(Object.values(APP.nodeMap))).filter(n => n !== '0').sort();
+    activeNodes.forEach(n => {
+      pinNames.push(n);
+      nodeToPin[n] = n;
+    });
+  }
+  if (pinNames.length === 0) {
+    showToast('Conecta componentes o puertos PORT antes de crear el bloque', true);
+    return;
+  }
+
+  const netLines = document.getElementById('netlistEditor').value.split(/\r?\n/);
+  const bodyLines = [];
+  for (const line of netLines) {
+    const t = line.trim();
+    if (!t || t.startsWith('*') || /^\.(TRAN|AC|DC|OP|END)\b/i.test(t)) continue;
+    if (/^\.MODEL\b/i.test(t) || /^\.SUBCKT\b/i.test(t) || /^\.ENDS\b/i.test(t)) {
+      bodyLines.push(t);
+      continue;
+    }
+    const toks = t.split(/\s+/);
+    const kind = toks[0][0].toUpperCase();
+    const nPins = (kind === 'Q' || kind === 'M' || kind === 'U') ? 3 : 2;
+    for (let i = 1; i <= nPins && i < toks.length; i++) {
+      if (nodeToPin[toks[i]]) toks[i] = nodeToPin[toks[i]];
+    }
+    bodyLines.push(toks.join(' '));
+  }
+
+  const subcktBlock = `* @others\n.SUBCKT ${rawName} ${pinNames.join(' ')}\n${bodyLines.join('\n')}\n.ENDS`;
+  const currentLib = document.getElementById('spiceLibraryEditor').value.trim();
+  loadAndApplyLibraryText(`${currentLib}\n\n${subcktBlock}`, true);
+  document.getElementById('subcktNameInput').value = '';
+  ioModal.classList.add('hidden');
+  ioModal.classList.remove('flex');
+  showToast(`Bloque "${rawName}" añadido a la familia Others`);
+});
+
+document.getElementById('btnImportJSON').addEventListener('click', () => {
+  try {
+    const raw = document.getElementById('importJsonArea').value.trim();
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data.components)) throw new Error('Formato inválido');
+    saveHistory();
+    APP.components = data.components;
+    APP.wires = data.wires || [];
+    APP.probes = data.probes || [];
+    APP.selectedId = null;
+    APP.selectedType = null;
+    APP.simResult = null;
+    ioModal.classList.add('hidden');
+    ioModal.classList.remove('flex');
+    renderPropertyInspector();
+    updateTopologyAndNetlist();
+    updateChannelChips();
+    fitSchematicToView();
+    runSpiceSimulation();
+    showToast('Circuito JSON importado correctamente');
+  } catch (err) {
+    showToast('Error al leer JSON: verifica el formato', true);
+  }
+});
+
+window.addEventListener('resize', resizeCanvases);
+window.addEventListener('load', () => {
+  buildComponentPalette();
+  loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, false);
+  resizeCanvases();
+  loadPreset('rc_lowpass');
+});

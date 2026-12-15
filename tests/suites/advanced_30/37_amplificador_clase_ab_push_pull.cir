@@ -1,0 +1,17 @@
+* 37_amplificador_clase_ab_push_pull.cir - Etapa de salida Clase AB Push-Pull (Analisis TRAN)
+* Validacion: Eliminacion de distorsion de cruce mediante diodos de polarizacion
+VCC vcc 0 DC 12
+VEE vee 0 DC -12
+Vin in 0 SIN(0 3 1k)
+Rbias1 vcc b1 2.2k
+D1 b1 in DMOD
+D2 in b2 DMOD
+Rbias2 b2 vee 2.2k
+Q1 vcc b1 out QNPN
+Q2 vee b2 out QPNP
+RL out 0 100
+.MODEL DMOD D(IS=1e-14 N=1)
+.MODEL QNPN NPN(IS=1e-14 BF=150)
+.MODEL QPNP PNP(IS=1e-14 BF=150)
+.TRAN 10u 3m
+.END

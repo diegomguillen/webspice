@@ -1,0 +1,9 @@
+* 38_fuente_corriente_jfet.cir - Fuente de corriente constante con JFET canal N (Analisis DC)
+* Validacion: Modelo Shichman-Hodges JFET en saturacion (ID = IDSS * (1 - VGS/VTO)^2)
+VDD vdd 0 DC 15
+Vload vdd d DC 0
+J1 d 0 s NJF_MOD
+RS s 0 220
+.MODEL NJF_MOD NJF(VTO=-2.5 BETA=1.6m LAMBDA=0.01)
+.DC VDD 2 20 1
+.END

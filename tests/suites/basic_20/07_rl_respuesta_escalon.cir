@@ -1,0 +1,7 @@
+* 07_rl_respuesta_escalon.cir - Respuesta al escalon en circuito RL (Analisis TRAN)
+* Validacion: Constante de tiempo tau = L / R = 1ms
+Vin in 0 PULSE(0 10 0 1n 1n 10m 20m)
+R1 in out 100
+L1 out 0 100m
+.TRAN 10u 5m
+.END

@@ -1,0 +1,28 @@
+* 42_controlador_pid_analogico.cir - Lazo cerrado con controlador PID analogico (Analisis TRAN)
+* Validacion: Estabilidad en lazo cerrado y error estacionario nulo ante escalon
+.SUBCKT OPAMP_IDEAL vp vn out
+E1 out 0 vp vn 1e6
+.ENDS OPAMP_IDEAL
+
+Vref ref 0 PULSE(0 2 100u 10u 10u 50m 100m)
+* Sumador de error: err = ref - out
+E_err err 0 ref out 1
+* Etapa P: Kp = 2
+E_p vp 0 err 0 2
+* Etapa I: Ki = 500 (R=2k, C=1u)
+R_i err n_i 2k
+C_i n_i vi 1u
+X_i 0 n_i vi OPAMP_IDEAL
+* Etapa D: Kd = 0.001 (C=1u, R=1k)
+C_d err n_d 1u
+R_d n_d vd 1k
+X_d 0 n_d vd OPAMP_IDEAL
+* Suma control u = vp - vi - vd
+E_u u 0 VALUE = {V(vp) - V(vi) - V(vd)}
+* Planta de 2do orden (doble polo RC)
+Rp1 u p1 1k
+Cp1 p1 0 1u
+Rp2 p1 out 1k
+Cp2 out 0 1u
+.TRAN 20u 20m
+.END

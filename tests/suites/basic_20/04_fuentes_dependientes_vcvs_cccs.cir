@@ -1,0 +1,11 @@
+* 04_fuentes_dependientes_vcvs_cccs.cir - Fuentes controladas lineales E y F (Analisis OP)
+* Validacion: Estampado de matrices MNA para fuentes dependientes
+V1 in 0 DC 2
+R1 in a 1k
+Vsense a 0 DC 0
+E1 out1 0 in 0 5
+F1 0 out2 Vsense 10
+RL1 out1 0 1k
+RL2 out2 0 1k
+.OP
+.END

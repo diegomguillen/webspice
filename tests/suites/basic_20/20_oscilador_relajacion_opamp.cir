@@ -1,0 +1,11 @@
+* 20_oscilador_relajacion_opamp.cir - Multivibrador astable con macromodelo OpAmp (Analisis TRAN)
+* Validacion: Realimentacion positiva, histeresis y arranque de oscilacion
+* Macromodelo de comparador/OpAmp saturado mediante VCVS con tabla/tanh
+R1 out vp 10k
+R2 vp 0 10k
+Rf out vn 10k
+C1 vn 0 100n IC=0.1
+Bopamp out 0 V = 12 * tanh(1000 * (V(vp) - V(vn)))
+.IC V(vn)=0.1
+.TRAN 10u 10m UIC
+.END

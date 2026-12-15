@@ -1,0 +1,399 @@
+// ============================================================================
+// EXTRACTOR TOPOLÓGICO (UNION-FIND), GENERADOR DE NETLIST Y ELEMENTOS MNA
+// ============================================================================
+
+import { DisjointSet, pointKey, isPointOnSegment, parseSpiceValue, formatSI } from './utils.js';
+import { APP } from './state.js';
+import { getComponentWorldPins } from './components.js';
+
+export function getNodeAtWorldPoint(wx, wy) {
+  const k = pointKey(wx, wy);
+  if (APP.nodeMap[k]) return APP.nodeMap[k];
+  for (const w of APP.wires) {
+    if (isPointOnSegment(wx, wy, w.x1, w.y1, w.x2, w.y2)) {
+      return APP.nodeMap[pointKey(w.x1, w.y1)] || null;
+    }
+  }
+  return null;
+}
+
+export function updateNodeListSummary() {
+  if (typeof document === 'undefined') return;
+  const box = document.getElementById('nodeListSummary');
+  if (!box) return;
+  box.innerHTML = '';
+  const nodes = Array.from(new Set(Object.values(APP.nodeMap))).sort();
+  if (nodes.length === 0) {
+    box.innerHTML = `<div class="text-slate-500 text-[11px]">Sin nodos conectados.</div>`;
+    return;
+  }
+  nodes.forEach(n => {
+    const v = APP.lastOpVoltages[n];
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between bg-lab-surface/60 px-2 py-1 rounded border border-lab-border/60';
+    row.innerHTML = `
+      <span class="text-cyan-300 font-semibold">${n === '0' ? '0 (GND)' : n}</span>
+      <span class="text-slate-200">${v !== undefined ? formatSI(v, 'V', 3) : '—'}</span>
+    `;
+    box.appendChild(row);
+  });
+}
+
+export function updateTopologyAndNetlist() {
+  const ds = new DisjointSet();
+  const allPoints = new Set();
+
+  for (const w of APP.wires) {
+    const k1 = pointKey(w.x1, w.y1);
+    const k2 = pointKey(w.x2, w.y2);
+    allPoints.add(k1);
+    allPoints.add(k2);
+    ds.union(k1, k2);
+  }
+
+  for (const c of APP.components) {
+    const pins = getComponentWorldPins(c);
+    for (const p of pins) {
+      const k = pointKey(p.x, p.y);
+      allPoints.add(k);
+      ds.find(k);
+    }
+  }
+
+  for (const ptStr of allPoints) {
+    const [px, py] = ptStr.split(',').map(Number);
+    for (const w of APP.wires) {
+      if (isPointOnSegment(px, py, w.x1, w.y1, w.x2, w.y2)) {
+        ds.union(ptStr, pointKey(w.x1, w.y1));
+      }
+    }
+  }
+
+  const groundRoots = new Set();
+  for (const c of APP.components) {
+    if (c.type === 'GND') {
+      const pins = getComponentWorldPins(c);
+      if (pins[0]) groundRoots.add(ds.find(pointKey(pins[0].x, pins[0].y)));
+    }
+  }
+
+  const rootToNodeName = {};
+  let nodeCounter = 1;
+  APP.nodeMap = {};
+
+  for (const ptStr of allPoints) {
+    const root = ds.find(ptStr);
+    if (!(root in rootToNodeName)) {
+      if (groundRoots.has(root)) {
+        rootToNodeName[root] = '0';
+      } else {
+        rootToNodeName[root] = `N${String(nodeCounter++).padStart(3, '0')}`;
+      }
+    }
+    APP.nodeMap[ptStr] = rootToNodeName[root];
+  }
+
+  for (const pr of APP.probes) {
+    if (pr.kind && pr.kind !== 'V') continue;
+    const resolved = getNodeAtWorldPoint(pr.x, pr.y);
+    if (resolved) {
+      pr.nodeName = resolved;
+      pr.traceKey = resolved;
+      if (/^V\(N\d+\)$/.test(pr.label || '')) {
+        pr.label = `V(${resolved})`;
+      }
+    }
+  }
+
+  const lines = ['* WebSPICE Lab — Netlist Generado Automáticamente'];
+  for (const c of APP.components) {
+    if (c.type === 'GND' || c.type === 'PORT') continue;
+    const pins = getComponentWorldPins(c);
+    const n = pins.map(p => APP.nodeMap[pointKey(p.x, p.y)] || '0');
+    const p = c.props || {};
+
+    if (c.type === 'R' || c.type === 'C') {
+      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '1k'}`);
+    } else if (c.type === 'L') {
+      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
+    } else if (c.type === 'XFMR') {
+      lines.push(`LP_${c.name} ${n[0]} ${n[1]} ${p.lp || '10m'} ; RP=${p.rp || '0.5'}`);
+      lines.push(`LS_${c.name} ${n[2]} ${n[3]} ${p.ls || '10m'} ; RS=${p.rs || '0.5'}`);
+      lines.push(`K_${c.name} LP_${c.name} LS_${c.name} ${p.k || '0.995'}`);
+    } else if (c.type === 'V' || c.type === 'VAC' || c.type === 'VPULSE' || c.type === 'V1P') {
+      const nNeg = c.type === 'V1P' ? '0' : n[1];
+      if (p.wave === 'SIN') {
+        lines.push(`${c.name} ${n[0]} ${nNeg} SIN(${p.sinOffset || 0} ${p.sinAmp || 5} ${p.sinFreq || '1k'}) AC ${p.acMag || 1}`);
+      } else if (p.wave === 'PULSE') {
+        const freq = parseSpiceValue(p.pulseFreq || '1k') || 1000;
+        const per = 1 / freq;
+        const duty = Math.max(1, Math.min(99, parseFloat(p.pulseDuty) || 50)) / 100;
+        const pw = per * duty;
+        const tr = per * 0.01;
+        lines.push(`${c.name} ${n[0]} ${nNeg} PULSE(${p.pulseV1 || 0} ${p.pulseV2 || 5} 0 ${tr.toExponential(2)} ${tr.toExponential(2)} ${pw.toExponential(2)} ${per.toExponential(2)})`);
+      } else {
+        lines.push(`${c.name} ${n[0]} ${nNeg} DC ${p.dc || 5} AC ${p.acMag || 0}`);
+      }
+    } else if (c.type === 'ELOAD') {
+      lines.push(`* ELOAD ${c.name} ${n[0]} ${n[1]} MODE=${p.mode || 'CC'} ISET=${p.iSet || '100m'} RSET=${p.rSet || '100'} PSET=${p.pSet || '1'}`);
+    } else if (c.type === 'I') {
+      lines.push(`${c.name} ${n[0]} ${n[1]} DC ${p.dc || 0} AC ${p.acMag || 0}`);
+    } else if (['D', 'DZ', 'DS', 'TVS'].includes(c.type)) {
+      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[0]} ${n[1]} ${p.model}` : `${c.name} ${n[0]} ${n[1]} ${p.model || '1N4007'}`);
+    } else if (c.type === 'NPN' || c.type === 'PNP') {
+      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model || c.type}`);
+    } else if (c.type === 'NMOS' || c.type === 'PMOS') {
+      lines.push(APP.spiceSubckts[p.model] ? `X${c.name} ${n[1]} ${n[0]} ${n[2]} ${p.model}` : `${c.name} ${n[1]} ${n[0]} ${n[2]} ${n[2]} ${p.model || c.type} W=${p.w || 1} L=${p.l || 1}`);
+    } else if (c.type === 'OPAMP') {
+      lines.push(`${c.name} ${n[0]} ${n[1]} ${n[2]} ${p.model || 'TL072'}`);
+    } else if (c.type === 'SW') {
+      const rVal = p.state === 'CLOSED' ? (p.rOn || '0.01') : (p.rOff || '100Meg');
+      lines.push(`R_${c.name} ${n[0]} ${n[1]} ${rVal} ; Switch ${p.state}`);
+    } else if (c.type === 'SUBCKT' && p.model) {
+      lines.push(`X${c.name} ${n.join(' ')} ${p.model}`);
+    }
+  }
+
+  const usedModels = new Set();
+  for (const c of APP.components) {
+    if (['D', 'DZ', 'DS', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'SUBCKT'].includes(c.type) && c.props?.model) {
+      usedModels.add(c.props.model);
+    }
+  }
+  if (usedModels.size > 0) {
+    lines.push('');
+    lines.push('* Modelos de Librería Asignados (.MODEL)');
+    usedModels.forEach(mName => {
+      const subObj = APP.spiceSubckts[mName];
+      if (subObj) {
+        lines.push(subObj.raw);
+        return;
+      }
+      const mObj = APP.spiceModels[mName];
+      if (mObj) {
+        const spiceBaseType = ['DZ', 'DS', 'TVS'].includes(mObj.type) ? 'D' : mObj.type;
+        const rawConverted = mObj.raw.replace(new RegExp(`(\\.MODEL\\s+${mName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+)${mObj.type}`, 'i'), `$1${spiceBaseType}`);
+        lines.push(rawConverted);
+      } else {
+        const compSample = APP.components.find(c => c.props?.model === mName);
+        if (['D', 'DZ', 'DS', 'TVS'].includes(compSample?.type)) {
+          lines.push(`.MODEL ${mName} D(IS=${compSample.props.is || '2.52n'} N=${compSample.props.n || '1.752'} BV=${compSample.props.bv || '100'} RS=${compSample.props.rs || '0.1'})`);
+        } else if (compSample?.type === 'NPN' || compSample?.type === 'PNP') {
+          lines.push(`.MODEL ${mName} ${compSample.type}(IS=${compSample.props.is || '1e-14'} BF=${compSample.props.bf || '150'})`);
+        } else if (compSample?.type === 'NMOS' || compSample?.type === 'PMOS') {
+          lines.push(`.MODEL ${mName} ${compSample.type}(VTO=${compSample.props.vto || (compSample.type === 'NMOS' ? '2.0' : '-2.0')} KP=${compSample.props.kp || '0.5'} LAMBDA=${compSample.props.lambda || '0.01'})`);
+        } else if (compSample?.type === 'OPAMP') {
+          lines.push(`.MODEL ${mName} OPAMP(GAIN=${compSample.props.gain || '100k'} VSAT=${compSample.props.vSat || '15'})`);
+        }
+      }
+    });
+  }
+
+  if (typeof document !== 'undefined') {
+    const simType = document.getElementById('simAnalysisType').value;
+    lines.push('');
+    if (simType === 'TRAN') {
+      lines.push(`.TRAN ${document.getElementById('tranStep').value} ${document.getElementById('tranStop').value}`);
+    } else if (simType === 'AC') {
+      lines.push(`.AC DEC ${document.getElementById('acPoints').value} ${document.getElementById('acStart').value} ${document.getElementById('acStop').value}`);
+    } else if (simType === 'DC') {
+      lines.push(`.DC ${document.getElementById('dcSource').value} ${document.getElementById('dcStart').value} ${document.getElementById('dcStop').value} ${document.getElementById('dcStep').value}`);
+    } else {
+      lines.push('.OP');
+    }
+    lines.push('.END');
+    document.getElementById('netlistEditor').value = lines.join('\n');
+    updateNodeListSummary();
+  }
+}
+
+export function buildCircuitElementsFromSchematic() {
+  const nodeNamesSet = new Set(Object.values(APP.nodeMap));
+  nodeNamesSet.delete('0');
+  const nodeNames = Array.from(nodeNamesSet).sort();
+  const nodeIdx = { '0': -1 };
+  nodeNames.forEach((name, idx) => { nodeIdx[name] = idx; });
+
+  const ensureInternalNode = (name) => {
+    if (name === '0' || name.toUpperCase() === 'GND') return -1;
+    if (nodeIdx[name] === undefined) {
+      nodeIdx[name] = nodeNames.length;
+      nodeNames.push(name);
+    }
+    return nodeIdx[name];
+  };
+
+  const elements = [];
+  let branchCount = 0;
+
+  const expandSubcktElement = (compName, extNodes, sub) => {
+    const pinMap = {};
+    sub.pins.forEach((pName, i) => { pinMap[pName] = extNodes[i] !== undefined ? extNodes[i] : -1; });
+    const resolveSubNode = (nStr) => {
+      if (nStr === '0' || nStr.toUpperCase() === 'GND') return -1;
+      if (pinMap[nStr] !== undefined) return pinMap[nStr];
+      return ensureInternalNode(`${compName}_${nStr}`);
+    };
+    const subModels = { ...APP.spiceModels, ...sub.models };
+    for (const sl of sub.lines) {
+      const toks = sl.split(/\s+/);
+      const sName = `${compName}_${toks[0]}`;
+      const kind = toks[0][0].toUpperCase();
+      if (kind === 'R' && toks.length >= 4) {
+        elements.push({ type: 'R', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-6, parseSpiceValue(toks[3])) });
+      } else if (kind === 'C' && toks.length >= 4) {
+        elements.push({ type: 'C', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-15, parseSpiceValue(toks[3])), vPrev: 0, iPrev: 0 });
+      } else if (kind === 'L' && toks.length >= 4) {
+        elements.push({ type: 'L', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-12, parseSpiceValue(toks[3])), esr: 0.1, isat: 10, branch: branchCount++, iPrev: 0, vPrev: 0 });
+      } else if (kind === 'D' && toks.length >= 4) {
+        const mod = subModels[toks[3]];
+        const mp = mod?.params || {};
+        elements.push({ type: 'D', subType: mod?.type || 'D', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), is: parseSpiceValue(mp.IS || '2.52n'), n: parseFloat(mp.N) || 1.752, bv: Math.abs(parseSpiceValue(mp.BV || '100')), ibv: parseSpiceValue(mp.IBV || '1m'), rs: Math.max(0, parseSpiceValue(mp.RS || '0.05')), dir: mp.DIR || 'UNI' });
+      } else if (kind === 'Q' && toks.length >= 5) {
+        const mod = subModels[toks[4]];
+        const mp = mod?.params || {};
+        elements.push({
+          type: mod?.type === 'PNP' ? 'PNP' : 'NPN', name: sName,
+          nC: resolveSubNode(toks[1]), nB: resolveSubNode(toks[2]), nE: resolveSubNode(toks[3]),
+          bf: parseFloat(mp.BF) || 150, br: parseFloat(mp.BR) || 1,
+          nf: parseFloat(mp.NF) || 1, nr: parseFloat(mp.NR) || 1,
+          is: parseSpiceValue(mp.IS || '1e-14'), vaf: parseSpiceValue(mp.VAF || '100')
+        });
+      } else if (kind === 'M' && toks.length >= 6) {
+        const mod = subModels[toks[5]];
+        const mp = mod?.params || {};
+        const mosType = mod?.type === 'PMOS' ? 'PMOS' : 'NMOS';
+        const kp = Math.max(1e-6, parseSpiceValue(mp.KP || '0.5'));
+        elements.push({ type: mosType, name: sName, nD: resolveSubNode(toks[1]), nG: resolveSubNode(toks[2]), nS: resolveSubNode(toks[3]), vto: parseSpiceValue(mp.VTO || (mosType === 'NMOS' ? '2.0' : '-2.0')), kp, lambda: Math.max(0, parseSpiceValue(mp.LAMBDA || '0.01')), beta: kp });
+      }
+    }
+  };
+
+  for (const c of APP.components) {
+    if (c.type === 'GND' || c.type === 'PORT') continue;
+    const pins = getComponentWorldPins(c);
+    const nodes = pins.map(p => {
+      const nName = APP.nodeMap[pointKey(p.x, p.y)] || '0';
+      return nodeIdx[nName] !== undefined ? nodeIdx[nName] : -1;
+    });
+    const p = c.props || {};
+
+    if (c.type === 'R') {
+      elements.push({ type: 'R', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-6, parseSpiceValue(p.value || '1k')) });
+    } else if (c.type === 'SW') {
+      const rVal = p.state === 'CLOSED'
+        ? Math.max(1e-5, parseSpiceValue(p.rOn || '0.01'))
+        : Math.max(1, parseSpiceValue(p.rOff || '100Meg'));
+      elements.push({ type: 'R', name: c.name, n1: nodes[0], n2: nodes[1], val: rVal });
+    } else if (c.type === 'SUBCKT') {
+      const sub = APP.spiceSubckts[p.model];
+      if (sub) expandSubcktElement(c.name, nodes, sub);
+    } else if (c.type === 'C') {
+      elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), vPrev: 0, iPrev: 0 });
+    } else if (c.type === 'L') {
+      elements.push({
+        type: 'L', name: c.name, n1: nodes[0], n2: nodes[1],
+        val: Math.max(1e-12, parseSpiceValue(p.value || '100u')),
+        esr: Math.max(0, parseSpiceValue(p.esr || '0.1')),
+        isat: Math.max(1e-3, parseSpiceValue(p.isat || '2.0')),
+        branch: branchCount++, iPrev: 0, vPrev: 0
+      });
+    } else if (c.type === 'XFMR') {
+      const lp = Math.max(1e-9, parseSpiceValue(p.lp || '10m'));
+      const ls = Math.max(1e-9, parseSpiceValue(p.ls || '10m'));
+      const k = Math.max(0.01, Math.min(0.9999, parseFloat(p.k) || 0.995));
+      elements.push({
+        type: 'XFMR', name: c.name,
+        nP1: nodes[0], nP2: nodes[1], nS1: nodes[2], nS2: nodes[3],
+        lp, ls, k, m: k * Math.sqrt(lp * ls),
+        rp: Math.max(1e-4, parseSpiceValue(p.rp || '0.5')),
+        rs: Math.max(1e-4, parseSpiceValue(p.rs || '0.5')),
+        bP: branchCount++, bS: branchCount++,
+        ipPrev: 0, isPrev: 0, vpPrev: 0, vsPrev: 0
+      });
+    } else if (c.type === 'V' || c.type === 'VAC' || c.type === 'VPULSE' || c.type === 'V1P') {
+      elements.push({
+        type: 'V', name: c.name, n1: nodes[0], n2: c.type === 'V1P' ? -1 : nodes[1],
+        branch: branchCount++,
+        wave: p.wave || 'DC',
+        dc: parseSpiceValue(p.dc || 0),
+        acMag: parseSpiceValue(p.acMag || 0),
+        acPhase: parseFloat(p.acPhase || 0) * Math.PI / 180,
+        sinOffset: parseSpiceValue(p.sinOffset || 0),
+        sinAmp: parseSpiceValue(p.sinAmp || 5),
+        sinFreq: parseSpiceValue(p.sinFreq || '1k'),
+        pulseV1: parseSpiceValue(p.pulseV1 || 0),
+        pulseV2: parseSpiceValue(p.pulseV2 || 5),
+        pulseFreq: parseSpiceValue(p.pulseFreq || '1k'),
+        pulseDuty: Math.max(1, Math.min(99, parseFloat(p.pulseDuty) || 50)) / 100
+      });
+    } else if (c.type === 'ELOAD') {
+      elements.push({
+        type: 'ELOAD', name: c.name, n1: nodes[0], n2: nodes[1],
+        mode: p.mode || 'CC',
+        iSet: Math.max(0, parseSpiceValue(p.iSet || '100m')),
+        rSet: Math.max(1e-3, parseSpiceValue(p.rSet || '100')),
+        pSet: Math.max(0, parseSpiceValue(p.pSet || '1')),
+        i0: Math.max(0, parseSpiceValue(p.i0 || '1m')),
+        vScale: Math.max(1e-3, parseSpiceValue(p.vScale || '1')),
+        k1: parseSpiceValue(p.k1 || '10m'),
+        k2: parseSpiceValue(p.k2 || '5m')
+      });
+    } else if (c.type === 'I') {
+      elements.push({
+        type: 'I', name: c.name, n1: nodes[0], n2: nodes[1],
+        dc: parseSpiceValue(p.dc || 0),
+        acMag: parseSpiceValue(p.acMag || 0),
+        acPhase: parseFloat(p.acPhase || 0) * Math.PI / 180
+      });
+    } else if (['D', 'DZ', 'DS', 'TVS'].includes(c.type)) {
+      if (APP.spiceSubckts[p.model]) {
+        expandSubcktElement(c.name, [nodes[0], nodes[1]], APP.spiceSubckts[p.model]);
+      } else {
+        elements.push({
+          type: 'D', subType: c.type, name: c.name, n1: nodes[0], n2: nodes[1],
+          is: parseSpiceValue(p.is || '2.52n'),
+          n: parseFloat(p.n) || 1.752,
+          bv: Math.abs(parseSpiceValue(p.bv || '100')),
+          ibv: parseSpiceValue(p.ibv || '1m'),
+          rs: Math.max(0, parseSpiceValue(p.rs || '0.05')),
+          dir: p.dir || (c.type === 'TVS' ? 'BI' : 'UNI')
+        });
+      }
+    } else if (c.type === 'NPN' || c.type === 'PNP') {
+      if (APP.spiceSubckts[p.model]) {
+        expandSubcktElement(c.name, [nodes[1], nodes[0], nodes[2]], APP.spiceSubckts[p.model]);
+      } else {
+        elements.push({
+          type: c.type, name: c.name, nB: nodes[0], nC: nodes[1], nE: nodes[2],
+          bf: parseFloat(p.bf) || 150,
+          is: parseSpiceValue(p.is || '1e-14'),
+          vaf: parseSpiceValue(p.vaf || '100')
+        });
+      }
+    } else if (c.type === 'NMOS' || c.type === 'PMOS') {
+      if (APP.spiceSubckts[p.model]) {
+        expandSubcktElement(c.name, [nodes[1], nodes[0], nodes[2]], APP.spiceSubckts[p.model]);
+      } else {
+        const wVal = Math.max(1e-6, parseSpiceValue(p.w || '1'));
+        const lVal = Math.max(1e-6, parseSpiceValue(p.l || '1'));
+        elements.push({
+          type: c.type, name: c.name, nG: nodes[0], nD: nodes[1], nS: nodes[2],
+          vto: parseSpiceValue(p.vto || (c.type === 'NMOS' ? '2.0' : '-2.0')),
+          kp: Math.max(1e-6, parseSpiceValue(p.kp || '0.5')),
+          lambda: Math.max(0, parseSpiceValue(p.lambda || '0.01')),
+          beta: Math.max(1e-6, parseSpiceValue(p.kp || '0.5')) * (wVal / lVal)
+        });
+      }
+    } else if (c.type === 'OPAMP') {
+      elements.push({
+        type: 'OPAMP', name: c.name, nP: nodes[0], nM: nodes[1], nOut: nodes[2],
+        branch: branchCount++,
+        gain: parseSpiceValue(p.gain || '100k'),
+        vSat: parseSpiceValue(p.vSat || '13.5')
+      });
+    }
+  }
+
+  return { nodeNames, nodeIdx, elements, numNodes: nodeNames.length, numBranches: branchCount };
+}

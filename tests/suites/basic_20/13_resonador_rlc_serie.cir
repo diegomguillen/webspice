@@ -1,0 +1,8 @@
+* 13_resonador_rlc_serie.cir - Resonador RLC serie (Analisis AC)
+* Validacion: Frecuencia de resonancia f0 = 1591.55 Hz y factor de calidad Q = 10
+Vin in 0 AC 1
+R1 in n1 10
+L1 n1 out 10m
+C1 out 0 1u
+.AC DEC 50 100 20k
+.END

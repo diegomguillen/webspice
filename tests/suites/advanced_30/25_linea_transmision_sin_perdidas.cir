@@ -1,0 +1,8 @@
+* 25_linea_transmision_sin_perdidas.cir - Linea de transmision sin perdidas (Analisis TRAN)
+* Validacion: Retardo TD = 10ns, Z0 = 50 Ohm, reflexion en carga desadaptada
+Vin in 0 PULSE(0 2 0 100p 100p 50n 100n)
+Rs in a 50
+T1 a 0 b 0 Z0=50 TD=10n
+RL b 0 150
+.TRAN 100p 60n
+.END

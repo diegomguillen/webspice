@@ -1,0 +1,11 @@
+* 24_transformador_ideal_acoplado.cir - Transformador acoplado magneticamente (Analisis AC y TRAN)
+* Validacion: Relacion de transformacion n = sqrt(L2/L1) = 0.5 con k = 0.999
+Vin in 0 SIN(0 10 1k) AC 1
+Rp in p 1
+L1 p 0 100m
+L2 s 0 25m
+K1 L1 L2 0.999
+RL s 0 100
+.AC DEC 10 100 10k
+.TRAN 10u 3m
+.END

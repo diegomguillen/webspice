@@ -1,0 +1,8 @@
+* 15_rectificador_media_onda.cir - Rectificador de media onda con diodo (Analisis TRAN)
+* Validacion: Convergencia Newton-Raphson y caida directa Vf
+Vin in 0 SIN(0 5 1k)
+D1 in out DMOD
+R1 out 0 1k
+.MODEL DMOD D(IS=1e-14 N=1 RS=0.1)
+.TRAN 10u 3m
+.END

@@ -1,0 +1,8 @@
+* 09_rlc_critico_sobreamortiguado.cir - Circuito RLC serie amortiguamiento critico (Analisis TRAN)
+* Validacion: Ausencia de sobreoscilacion para R = 2*sqrt(L/C) = 200 Ohm
+Vin in 0 PULSE(0 5 0 1n 1n 20m 40m)
+R1 in n1 200
+L1 n1 out 10m
+C1 out 0 1u
+.TRAN 5u 3m
+.END

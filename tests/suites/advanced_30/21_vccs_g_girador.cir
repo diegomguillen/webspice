@@ -1,0 +1,10 @@
+* 21_vccs_g_girador.cir - Girador ideal con VCCS (Analisis AC)
+* Validacion: Inductancia sintetica Leq = C1 / g^2 = 1u / (1m)^2 = 1 H
+Vin in 0 AC 1
+R1 in a 1k
+* Girador: I(a,0) = g * V(b,0) ; I(0,b) = g * V(a,0) con g = 1mS
+G1 a 0 b 0 1m
+G2 0 b a 0 1m
+C1 b 0 1u
+.AC DEC 20 1 10k
+.END

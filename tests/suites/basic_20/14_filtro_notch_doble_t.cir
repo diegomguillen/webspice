@@ -1,0 +1,11 @@
+* 14_filtro_notch_doble_t.cir - Filtro supresor de banda Doble-T (Analisis AC)
+* Validacion: Atenuacion profunda a f0 = 1 / (2*pi*R*C) = 159.15 Hz
+Vin in 0 AC 1
+R1 in a 1k
+R2 a out 1k
+C3 a 0 2u
+C1 in b 1u
+C2 b out 1u
+R3 b 0 500
+.AC DEC 50 10 10k
+.END

@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parseSpiceValue } from '../js/utils.js';
+import { parseSpiceLibraryText, parseNetlistTextToCircuit } from '../js/spice-parser.js';
+import { runCircuitAnalysis } from '../js/solver.js';
+
+test('parseSpiceValue maneja sufijos SI incluyendo femto (f) y unidades', () => {
+  assert.ok(Math.abs(parseSpiceValue('10f') - 10e-15) < 1e-20);
+  assert.ok(Math.abs(parseSpiceValue('14.34f') - 14.34e-15) < 1e-20);
+  assert.ok(Math.abs(parseSpiceValue('100nF') - 100e-9) < 1e-15);
+  assert.ok(Math.abs(parseSpiceValue('4.7kΩ') - 4700) < 1e-9);
+  assert.ok(Math.abs(parseSpiceValue('1Meg') - 1e6) < 1e-3);
+  assert.ok(Math.abs(parseSpiceValue('10mA') - 0.01) < 1e-9);
+  assert.ok(Math.abs(parseSpiceValue('1kHz') - 1000) < 1e-9);
+});
+
+test('parseSpiceLibraryText extrae .MODEL, .SUBCKT y marcador @others', () => {
+  const lib = `
+* @others
+.SUBCKT mun2237t1g 1 2 3
+QOUT 1 4 3 qmodel
+R1 2 4 47000
+R2 4 3 22000
+.MODEL qmodel npn
++IS=1.36178e-13 BF=272.889 NF=1.22615 VAF=10
+.ENDS
+`;
+  const { subckts } = parseSpiceLibraryText(lib);
+  assert.ok(subckts.mun2237t1g);
+  assert.equal(subckts.mun2237t1g.isOthers, true);
+  assert.equal(subckts.mun2237t1g.compatType, 'NPN');
+  assert.deepEqual(subckts.mun2237t1g.pins, ['1', '2', '3']);
+  assert.equal(subckts.mun2237t1g.lines.length, 3);
+  assert.ok(Math.abs(parseSpiceValue(subckts.mun2237t1g.models.qmodel.params.IS) - 1.36178e-13) < 1e-20);
+});
+
+test('Divisor de tensión DC (.OP) cumple Ley de Ohm exacta', () => {
+  const net = `
+V1 in 0 DC 12
+R1 in out 2k
+R2 out 0 1k
+.OP
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { opSol, simResult, nonConvergedCount } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 40 });
+  assert.equal(opSol.converged, true);
+  assert.equal(nonConvergedCount, 0);
+  const vOut = simResult.traces.out[0];
+  assert.ok(Math.abs(vOut - 4.0) < 1e-6, `Esperado 4.0V, obtenido ${vOut}`);
+  const iR1 = simResult.traces['I(R1)'][0];
+  assert.ok(Math.abs(iR1 - 0.004) < 1e-6, `Esperado 4mA, obtenido ${iR1}`);
+});
+
+test('Amplificador Inversor OpAmp (.OP) da ganancia exacta -Rf/Rin', () => {
+  const net = `
+V1 in 0 DC 1
+Rin in inv 1k
+Rf inv out 4.7k
+U1 0 inv out TL072
+.MODEL TL072 OPAMP(GAIN=200k VSAT=13.5)
+.OP
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { simResult } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 40 });
+  const vOut = simResult.traces.out[0];
+  assert.ok(Math.abs(vOut - (-4.7)) < 1e-3, `Esperado -4.7V, obtenido ${vOut}`);
+});
+
+test('Filtro RC en .TRAN coincide con respuesta exponencial analítica', () => {
+  const net = `
+V1 in 0 DC 5
+R1 in out 1k
+C1 out 0 1u
+.END
+`;
+  // Forzar arranque desde 0V usando un pulso que sube en t=0
+  const circuit = {
+    nodeNames: ['in', 'out'],
+    nodeIdx: { '0': -1, in: 0, out: 1 },
+    numNodes: 2,
+    numBranches: 1,
+    elements: [
+      { type: 'V', name: 'V1', n1: 0, n2: -1, branch: 0, wave: 'SIN', dc: 0, sinOffset: 5, sinAmp: 0, sinFreq: 1, acMag: 0, acPhase: 0, pulseV1: 0, pulseV2: 5, pulseFreq: 100, pulseDuty: 0.5 },
+      { type: 'R', name: 'R1', n1: 0, n2: 1, val: 1000 },
+      { type: 'C', name: 'C1', n1: 1, n2: -1, val: 1e-6, vPrev: 0, iPrev: 0 }
+    ]
+  };
+  const { simResult, nonConvergedCount } = runCircuitAnalysis(circuit, {
+    simType: 'TRAN',
+    tranStop: '1m',
+    tranStep: '5u',
+    tranMethod: 'TRAP',
+    ambientTempC: 40
+  });
+  assert.equal(nonConvergedCount, 0);
+  const vEnd = simResult.traces.out.at(-1);
+  const expected = 5 * (1 - Math.exp(-1)); // tau = 1ms -> 3.16060279V
+  assert.ok(Math.abs(vEnd - expected) < 0.02, `Esperado ~${expected.toFixed(4)}V, obtenido ${vEnd.toFixed(4)}V`);
+});
+
+test('Filtro RC en .AC presenta -3.01 dB y -45° en frecuencia de corte fc', () => {
+  const fc = 1000;
+  const r = 1000;
+  const c = 1 / (2 * Math.PI * r * fc);
+  const circuit = {
+    nodeNames: ['in', 'out'],
+    nodeIdx: { '0': -1, in: 0, out: 1 },
+    numNodes: 2,
+    numBranches: 1,
+    elements: [
+      { type: 'V', name: 'V1', n1: 0, n2: -1, branch: 0, wave: 'DC', dc: 0, acMag: 1, acPhase: 0 },
+      { type: 'R', name: 'R1', n1: 0, n2: 1, val: r },
+      { type: 'C', name: 'C1', n1: 1, n2: -1, val: c, vPrev: 0, iPrev: 0 }
+    ]
+  };
+  const { simResult } = runCircuitAnalysis(circuit, {
+    simType: 'AC',
+    acStart: '100',
+    acStop: '10k',
+    acPoints: '50',
+    ambientTempC: 40
+  });
+  const idxFc = simResult.xAxis.findIndex(f => Math.abs(f - 1000) < 30);
+  assert.ok(idxFc >= 0);
+  const dbAtFc = simResult.traces.out[idxFc];
+  const phAtFc = simResult.phases.out[idxFc];
+  assert.ok(Math.abs(dbAtFc - (-3.01)) < 0.25, `Esperado ~-3.01 dB, obtenido ${dbAtFc.toFixed(2)} dB`);
+  assert.ok(Math.abs(phAtFc - (-45)) < 1.5, `Esperado ~-45°, obtenido ${phAtFc.toFixed(2)}°`);
+});
+
+test('BJT en saturación (mun2237t1g) coincide con TINA Simulator', () => {
+  const net = `
+V1 vcc 0 DC 5
+R1 vcc col 1k
+V2 vin 0 DC 5
+XQ1 col vin 0 mun2237t1g
+.SUBCKT mun2237t1g 1 2 3
+QOUT 1 4 3 qmodel
+R1 2 4 47000
+R2 4 3 22000
+.MODEL qmodel npn
++IS=1.36178e-13 BF=272.889 NF=1.22615 VAF=10
++BR=2.19418 NR=1.2849
+.ENDS
+.OP
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { opSol, simResult } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 40 });
+  assert.equal(opSol.converged, true);
+  const vCol = simResult.traces.col[0];
+  const iR1 = simResult.traces['I(R1)'][0];
+  const iV2 = Math.abs(simResult.traces['I(V2)'][0]);
+  assert.ok(vCol > 0.05 && vCol < 0.25, `V_CE(sat) esperado ~0.11V, obtenido ${vCol}`);
+  assert.ok(Math.abs(iR1 - 4.89e-3) < 0.1e-3, `I_C esperado ~4.89mA, obtenido ${iR1}`);
+  assert.ok(Math.abs(iV2 - 89.26e-6) < 5e-6, `I_B esperado ~89.3uA, obtenido ${iV2}`);
+});
+
+test('Conservación de potencia (balance energético) en red resistiva', () => {
+  const net = `
+V1 a 0 DC 10
+R1 a b 100
+R2 b 0 200
+R3 b 0 200
+.OP
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { simResult } = runCircuitAnalysis(circuit, { simType: 'OP', ambientTempC: 40 });
+  const pSource = simResult.traces['P(V1)'][0];
+  const pLoads = simResult.traces['P(R1)'][0] + simResult.traces['P(R2)'][0] + simResult.traces['P(R3)'][0];
+  assert.ok(Math.abs(pSource - pLoads) < 1e-6, `Desbalance de potencia: fuente=${pSource}, cargas=${pLoads}`);
+});
+
+test('Barrido .DC en Diodo Zener (1N4733A, 5.1V) converge en todos los pasos', () => {
+  const net = `
+V1 src 0 DC 1
+R1 src vd 100
+D1 0 vd 1N4733A
+.MODEL 1N4733A D(IS=10f N=1.15 RS=1.2 BV=5.1 IBV=1m)
+.DC V1 -6 1.2 0.02
+.END
+`;
+  const { circuit } = parseNetlistTextToCircuit(net);
+  const { simResult, nonConvergedCount } = runCircuitAnalysis(circuit, {
+    simType: 'DC',
+    dcSource: 'V1',
+    dcStart: '-6',
+    dcStop: '1.2',
+    dcStep: '0.02',
+    ambientTempC: 27
+  });
+  assert.equal(nonConvergedCount, 0);
+  // Cuando V1 = -6V (K=-6V, A=0 -> vd = +6V? No: D1 0 vd -> A=0, K=vd. En V1=-6V, vd=-6V, D1 en directa!
+  // En preset diode_iv, D1 está rotado -90: A=GND(0), K=vd -> al revés: cuando V1=+6V o -6V,
+  // aquí probamos tanto directa (vd < 0 -> ~-0.7V) como ruptura Zener (vd > 5.1V o en preset D1 K=vd: V1=-6V -> directa ~-0.7V, V1=+6V -> Zener +5.1V)):
+  const vAtMinus6 = simResult.traces.vd[0];
+  assert.ok(vAtMinus6 < -0.5 && vAtMinus6 > -1.2, `Esperado conducción directa ~-0.7V, obtenido ${vAtMinus6}`);
+});

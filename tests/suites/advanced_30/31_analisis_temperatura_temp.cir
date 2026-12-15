@@ -1,0 +1,9 @@
+* 31_analisis_temperatura_temp.cir - Deriva termica con directiva .TEMP (Analisis OP/DC)
+* Validacion: Coeficientes de temperatura TC1 en resistencias y tension termica Vt en diodo
+Vin in 0 DC 5
+R1 in out 1k TC1=0.002
+D1 out 0 D_TEMP
+.MODEL D_TEMP D(IS=1e-14 N=1 EG=1.11 XTI=3)
+.TEMP 0 25 75 125
+.OP
+.END
