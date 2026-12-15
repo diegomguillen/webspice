@@ -120,7 +120,7 @@
       <button id="btnUndo" title="Deshacer (Ctrl+Z)" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 flex items-center gap-1 transition">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
       </button>
-      <button id="btnRotate" title="Rotar Selección (R)" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 flex items-center gap-1 transition">
+      <button id="btnRotate" title="Rotar Selección (Espacio)" class="p-1.5 md:px-2.5 md:py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 flex items-center gap-1 transition">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
         <span class="hidden xl:inline text-xs">Rotar</span>
       </button>
@@ -168,27 +168,36 @@
 
       <!-- Herramientas Base -->
       <div class="p-1.5 sm:p-2 space-y-1 border-b border-lab-border">
-        <button data-tool="select" class="tool-btn active w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Seleccionar / Mover (Esc)">
+        <button data-tool="select" class="tool-btn active w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Seleccionar / Mover (S / Esc)">
           <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
-          <div class="hidden sm:block overflow-hidden">
-            <div class="text-xs font-medium truncate">Seleccionar</div>
+          <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium truncate">Seleccionar</span>
+              <span class="text-[10px] font-mono text-slate-500 shrink-0">S</span>
+            </div>
             <div class="text-[10px] text-slate-500">Mover / Editar</div>
           </div>
         </button>
 
         <button data-tool="wire" class="tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Cable Ortogonal (W)">
           <svg class="w-5 h-5 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18h6V6h10"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>
-          <div class="hidden sm:block overflow-hidden">
-            <div class="text-xs font-medium truncate">Cable (Wire)</div>
+          <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium truncate">Cable (Wire)</span>
+              <span class="text-[10px] font-mono text-slate-500 shrink-0">W</span>
+            </div>
             <div class="text-[10px] text-slate-500">Tecla [W]</div>
           </div>
         </button>
 
         <button data-tool="probe" class="tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Sonda de Medición (P)">
           <svg class="w-5 h-5 shrink-0 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>
-          <div class="hidden sm:block overflow-hidden">
-            <div class="text-xs font-medium truncate">Sonda Canal</div>
-            <div class="text-[10px] text-slate-500">V / I / P / T [P]</div>
+          <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium truncate">Sonda Canal</span>
+              <span class="text-[10px] font-mono text-slate-500 shrink-0">P</span>
+            </div>
+            <div class="text-[10px] text-slate-500">V / I / P / T</div>
           </div>
         </button>
         <div class="grid grid-cols-4 gap-1 px-0.5 pt-0.5" id="probeModeBar">
@@ -200,8 +209,11 @@
 
         <button data-tool="note" class="tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition" title="Añadir Nota en Esquema (N)">
           <svg class="w-5 h-5 shrink-0 text-yellow-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
-          <div class="hidden sm:block overflow-hidden">
-            <div class="text-xs font-medium truncate">Nota Esquema</div>
+          <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium truncate">Nota Esquema</span>
+              <span class="text-[10px] font-mono text-slate-500 shrink-0">N</span>
+            </div>
             <div class="text-[10px] text-slate-500">Anotar [N]</div>
           </div>
         </button>
@@ -1121,23 +1133,23 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261215p",
-    "./js/state.js": "./js/state.js?v=20261215p",
-    "./js/components.js": "./js/components.js?v=20261215p",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215p",
-    "./js/solver.js": "./js/solver.js?v=20261215p",
-    "./js/topology.js": "./js/topology.js?v=20261215p",
-    "./js/schematic.js": "./js/schematic.js?v=20261215p",
-    "./js/scope.js": "./js/scope.js?v=20261215p",
-    "./js/presets.js": "./js/presets.js?v=20261215p",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215p",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261215p",
-    "./js/share-link.js": "./js/share-link.js?v=20261215p",
-    "./js/optimizer.js": "./js/optimizer.js?v=20261215p",
-    "./js/main.js": "./js/main.js?v=20261215p"
+    "./js/utils.js": "./js/utils.js?v=20261215r",
+    "./js/state.js": "./js/state.js?v=20261215r",
+    "./js/components.js": "./js/components.js?v=20261215r",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261215r",
+    "./js/solver.js": "./js/solver.js?v=20261215r",
+    "./js/topology.js": "./js/topology.js?v=20261215r",
+    "./js/schematic.js": "./js/schematic.js?v=20261215r",
+    "./js/scope.js": "./js/scope.js?v=20261215r",
+    "./js/presets.js": "./js/presets.js?v=20261215r",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261215r",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261215r",
+    "./js/share-link.js": "./js/share-link.js?v=20261215r",
+    "./js/optimizer.js": "./js/optimizer.js?v=20261215r",
+    "./js/main.js": "./js/main.js?v=20261215r"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261215p"></script>
+<script type="module" src="./js/main.js?v=20261215r"></script>
 </body>
 </html>

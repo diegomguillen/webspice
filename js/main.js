@@ -2,7 +2,7 @@
 // PUNTO DE ENTRADA PRINCIPAL — INTERFAZ, EVENTOS Y ORQUESTACIÓN
 // ============================================================================
 
-import { formatSI, parseSpiceValue, showToast, triggerDownload, pointKey, isPointOnSegment } from './utils.js';
+import { formatSI, parseSpiceValue, showToast, triggerDownload, pointKey, isPointOnSegment, SCHEMATIC_SHORTCUTS, createShortcutMatcher } from './utils.js';
 import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
 import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
@@ -471,14 +471,17 @@ function buildComponentPalette() {
     if (def.hiddenFromMainPalette) return;
     const btn = document.createElement('button');
     btn.dataset.comp = type;
-    btn.title = `${def.label} (${def.category})`;
+    btn.title = `${def.label} (${def.category})${def.shortcut ? ` [${def.shortcut}]` : ''}`;
     btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
     btn.innerHTML = `
       <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:${def.color}; border-color:${def.color}55; background:${def.color}15">
         ${def.short.slice(0, 4)}
       </span>
-      <div class="hidden sm:block overflow-hidden">
-        <div class="text-xs font-medium truncate text-slate-200">${def.label}</div>
+      <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="text-xs font-medium truncate text-slate-200">${def.label}</span>
+          ${def.shortcut ? `<span class="text-[10px] font-mono text-slate-500 shrink-0">${def.shortcut}</span>` : ''}
+        </div>
         <div class="text-[10px] text-slate-500">${def.category}</div>
       </div>
     `;
@@ -1985,22 +1988,60 @@ window.addEventListener('mousemove', e => {
 
 window.addEventListener('mouseup', () => { APP.scope.activeCursor = null; });
 
+const schematicShortcutMatcher = createShortcutMatcher(SCHEMATIC_SHORTCUTS, {
+  onMatch: (binding) => {
+    if (binding.kind === 'tool') setTool(binding.target);
+    else if (binding.kind === 'place') setTool('place', binding.target);
+  },
+  onBufferChange: (buf) => {
+    const hud = document.getElementById('hudMode');
+    if (!hud) return;
+    if (buf) {
+      hud.textContent = `ATAJO: ${buf}…`;
+    } else if (APP.tool === 'place' && APP.placeType) {
+      hud.textContent = `COLOCAR: ${APP.placeType}`;
+    } else {
+      const labels = { select: 'SELECCIÓN', wire: 'CABLEADO [W]', probe: `SONDA ${APP.probeMode} [P]`, note: 'NOTA [N]' };
+      hud.textContent = `MODO: ${labels[APP.tool] || 'SELECCIÓN'}`;
+    }
+  }
+});
+
 window.addEventListener('keydown', e => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-  if (e.key === 'Escape') setTool('select');
-  else if (e.key.toLowerCase() === 'w') setTool('wire');
-  else if (e.key.toLowerCase() === 'p') setTool('probe');
-  else if (e.key.toLowerCase() === 'n') setTool('note');
-  else if (e.key.toLowerCase() === 'r' || e.code === 'Space' || e.key === ' ') {
+  const modalOpen = ['componentStudioModal', 'ioModal', 'shareModal', 'optimizerModal'].some(id => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains('hidden');
+  });
+  if (modalOpen) return;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    rotateSelectedOrGhost();
-  }
-  else if (e.key.toLowerCase() === 'x') mirrorSelectedOrGhost('x');
-  else if (e.key.toLowerCase() === 'y') mirrorSelectedOrGhost('y');
-  else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
+    schematicShortcutMatcher.clear();
     undoHistory();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const schemVisible = !document.getElementById('schematicContainer')?.classList.contains('hidden');
+  if (!schemVisible) return;
+
+  if (e.key === 'Escape') {
+    schematicShortcutMatcher.clear();
+    setTool('select');
+  } else if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault();
+    schematicShortcutMatcher.clear();
+    rotateSelectedOrGhost();
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    schematicShortcutMatcher.clear();
+    deleteSelected();
+  } else if (schematicShortcutMatcher.feed(e.key)) {
+    // Atajo gestionado (1, 2 o 3 letras, mayúscula o minúscula)
+  } else if (e.key.toLowerCase() === 'x') {
+    mirrorSelectedOrGhost('x');
+  } else if (e.key.toLowerCase() === 'y') {
+    mirrorSelectedOrGhost('y');
   }
 });
 

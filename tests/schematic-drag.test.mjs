@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { APP } from '../js/state.js';
-import { getComponentWorldPins } from '../js/components.js';
+import { getComponentWorldPins, COMPONENT_DEFS } from '../js/components.js';
 import { computeRubberBandWires, updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from '../js/topology.js';
-import { getProbeBadgeBounds } from '../js/utils.js';
+import { getProbeBadgeBounds, SCHEMATIC_SHORTCUTS, createShortcutMatcher } from '../js/utils.js';
 import { runCircuitAnalysis } from '../js/solver.js';
 
 test('Rubber-band wires: alargar horizontal, doblar en L en diagonal y conservar conectividad eléctrica', () => {
@@ -80,4 +80,58 @@ test('Sondas: getProbeBadgeBounds respeta desplazamiento libre labelDx/labelDy s
   const bMov = getProbeBadgeBounds(prMoved, null);
   assert.equal(bMov.x, 50);
   assert.equal(bMov.y, -15);
+});
+
+test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambiguación n/npn', async () => {
+  const fired = [];
+  const matcher = createShortcutMatcher(SCHEMATIC_SHORTCUTS, {
+    onMatch: (b, k) => fired.push({ kind: b.kind, target: b.target, key: k }),
+    prefixWaitMs: 35,
+    chordWaitMs: 120
+  });
+
+  // 1 letra inmediatos (mayúsculas y minúsculas)
+  matcher.feed('W');
+  matcher.feed('s');
+  matcher.feed('g');
+  matcher.feed('R');
+  matcher.feed('c');
+  matcher.feed('L');
+  assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), [
+    'tool:wire', 'tool:select', 'place:GND', 'place:R', 'place:C', 'place:L'
+  ]);
+
+  // 2 letras: dr, dz, ds, dt, mn, mp (mezclando mayús/minús)
+  fired.length = 0;
+  for (const seq of [['D', 'r'], ['d', 'Z'], ['D', 'S'], ['d', 't'], ['m', 'N'], ['M', 'p']]) {
+    seq.forEach(k => matcher.feed(k));
+  }
+  assert.deepEqual(fired.map(x => x.target), ['D', 'DZ', 'DS', 'TVS', 'NMOS', 'PMOS']);
+
+  // 3 letras: npn y pnp sin disparar nota/sonda intermedias
+  fired.length = 0;
+  ['N', 'p', 'N'].forEach(k => matcher.feed(k));
+  ['p', 'N', 'p'].forEach(k => matcher.feed(k));
+  assert.deepEqual(fired.map(x => x.target), ['NPN', 'PNP']);
+
+  // 1 letra con prefijo compartido: 'n' -> note y 'P' -> probe tras timeout corto
+  fired.length = 0;
+  matcher.feed('n');
+  assert.equal(fired.length, 0);
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), ['tool:note']);
+
+  // Verificar etiquetas en paleta lateral de COMPONENT_DEFS
+  assert.equal(COMPONENT_DEFS.GND.shortcut, 'G');
+  assert.equal(COMPONENT_DEFS.D.shortcut, 'DR');
+  assert.equal(COMPONENT_DEFS.DZ.shortcut, 'DZ');
+  assert.equal(COMPONENT_DEFS.DS.shortcut, 'DS');
+  assert.equal(COMPONENT_DEFS.TVS.shortcut, 'DT');
+  assert.equal(COMPONENT_DEFS.R.shortcut, 'R');
+  assert.equal(COMPONENT_DEFS.C.shortcut, 'C');
+  assert.equal(COMPONENT_DEFS.L.shortcut, 'L');
+  assert.equal(COMPONENT_DEFS.NPN.shortcut, 'NPN');
+  assert.equal(COMPONENT_DEFS.PNP.shortcut, 'PNP');
+  assert.equal(COMPONENT_DEFS.NMOS.shortcut, 'MN');
+  assert.equal(COMPONENT_DEFS.PMOS.shortcut, 'MP');
 });

@@ -41,6 +41,7 @@ export const COMPONENT_DEFS = {
   GND: {
     label: 'Tierra (GND)',
     short: 'GND',
+    shortcut: 'G',
     prefix: 'GND',
     category: 'Referencia',
     color: '#10b981',
@@ -123,6 +124,7 @@ export const COMPONENT_DEFS = {
   R: {
     label: 'Resistencia (R)',
     short: 'R',
+    shortcut: 'R',
     prefix: 'R',
     category: 'Pasivos',
     color: '#fbbf24',
@@ -132,6 +134,7 @@ export const COMPONENT_DEFS = {
   C: {
     label: 'Condensador (C)',
     short: 'C',
+    shortcut: 'C',
     prefix: 'C',
     category: 'Pasivos',
     color: '#34d399',
@@ -141,6 +144,7 @@ export const COMPONENT_DEFS = {
   L: {
     label: 'Bobina / Inductor (L)',
     short: 'L',
+    shortcut: 'L',
     prefix: 'L',
     category: 'Pasivos',
     color: '#f472b6',
@@ -196,6 +200,7 @@ export const COMPONENT_DEFS = {
   D: {
     label: 'Diodo Rectificador',
     short: 'D',
+    shortcut: 'DR',
     prefix: 'D',
     category: 'Semiconductores',
     color: '#fb7185',
@@ -205,6 +210,7 @@ export const COMPONENT_DEFS = {
   DZ: {
     label: 'Diodo Zener',
     short: 'DZ',
+    shortcut: 'DZ',
     prefix: 'D',
     category: 'Semiconductores',
     color: '#f43f5e',
@@ -214,6 +220,7 @@ export const COMPONENT_DEFS = {
   DS: {
     label: 'Diodo Schottky',
     short: 'DS',
+    shortcut: 'DS',
     prefix: 'D',
     category: 'Semiconductores',
     color: '#fb923c',
@@ -223,6 +230,7 @@ export const COMPONENT_DEFS = {
   TVS: {
     label: 'Diodo Supresor TVS',
     short: 'TVS',
+    shortcut: 'DT',
     prefix: 'D',
     category: 'Semiconductores',
     color: '#e11d48',
@@ -232,6 +240,7 @@ export const COMPONENT_DEFS = {
   NPN: {
     label: 'Transistor BJT NPN',
     short: 'NPN',
+    shortcut: 'NPN',
     prefix: 'Q',
     category: 'Semiconductores',
     color: '#c084fc',
@@ -245,6 +254,7 @@ export const COMPONENT_DEFS = {
   PNP: {
     label: 'Transistor BJT PNP',
     short: 'PNP',
+    shortcut: 'PNP',
     prefix: 'Q',
     category: 'Semiconductores',
     color: '#e879f9',
@@ -258,6 +268,7 @@ export const COMPONENT_DEFS = {
   NMOS: {
     label: 'MOSFET Canal N',
     short: 'NMOS',
+    shortcut: 'MN',
     prefix: 'M',
     category: 'Semiconductores',
     color: '#38bdf8',
@@ -271,6 +282,7 @@ export const COMPONENT_DEFS = {
   PMOS: {
     label: 'MOSFET Canal P',
     short: 'PMOS',
+    shortcut: 'MP',
     prefix: 'M',
     category: 'Semiconductores',
     color: '#818cf8',

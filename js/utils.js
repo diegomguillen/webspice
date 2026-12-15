@@ -132,3 +132,89 @@ export function getProbeBadgeBounds(pr, ctx = null) {
   const dy = Number.isFinite(pr.labelDy) ? pr.labelDy : -22;
   return { x: pr.x + dx, y: pr.y + dy, w, h: 16, text: txt };
 }
+
+export const SCHEMATIC_SHORTCUTS = {
+  w: { kind: 'tool', target: 'wire', label: 'W' },
+  s: { kind: 'tool', target: 'select', label: 'S' },
+  n: { kind: 'tool', target: 'note', label: 'N' },
+  p: { kind: 'tool', target: 'probe', label: 'P' },
+  g: { kind: 'place', target: 'GND', label: 'G' },
+  dr: { kind: 'place', target: 'D', label: 'DR' },
+  dz: { kind: 'place', target: 'DZ', label: 'DZ' },
+  ds: { kind: 'place', target: 'DS', label: 'DS' },
+  dt: { kind: 'place', target: 'TVS', label: 'DT' },
+  r: { kind: 'place', target: 'R', label: 'R' },
+  c: { kind: 'place', target: 'C', label: 'C' },
+  l: { kind: 'place', target: 'L', label: 'L' },
+  npn: { kind: 'place', target: 'NPN', label: 'NPN' },
+  pnp: { kind: 'place', target: 'PNP', label: 'PNP' },
+  mn: { kind: 'place', target: 'NMOS', label: 'MN' },
+  mp: { kind: 'place', target: 'PMOS', label: 'MP' }
+};
+
+export function createShortcutMatcher(bindings = SCHEMATIC_SHORTCUTS, {
+  onMatch = () => {},
+  onBufferChange = () => {},
+  prefixWaitMs = 320,
+  chordWaitMs = 750
+} = {}) {
+  const keys = Object.keys(bindings);
+  let buffer = '';
+  let timer = null;
+
+  const hasExtension = str => keys.some(k => k.length > str.length && k.startsWith(str));
+
+  const clear = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (buffer) {
+      buffer = '';
+      onBufferChange('');
+    }
+  };
+
+  const feed = (rawKey) => {
+    const ch = (typeof rawKey === 'string' && rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey))
+      ? rawKey.toLowerCase()
+      : null;
+    if (!ch) {
+      clear();
+      return false;
+    }
+    const cand = buffer + ch;
+    const exact = bindings[cand];
+    const canExtend = hasExtension(cand);
+
+    if (!exact && !canExtend) {
+      if (buffer) {
+        clear();
+        return feed(ch);
+      }
+      return false;
+    }
+
+    if (exact && !canExtend) {
+      clear();
+      onMatch(exact, cand);
+      return true;
+    }
+
+    buffer = cand;
+    if (timer) clearTimeout(timer);
+    onBufferChange(buffer.toUpperCase());
+    const delay = exact ? prefixWaitMs : chordWaitMs;
+    timer = setTimeout(() => {
+      const pending = bindings[buffer];
+      const usedKey = buffer;
+      buffer = '';
+      timer = null;
+      onBufferChange('');
+      if (pending) onMatch(pending, usedKey);
+    }, delay);
+    return true;
+  };
+
+  return { feed, clear, getBuffer: () => buffer };
+}
