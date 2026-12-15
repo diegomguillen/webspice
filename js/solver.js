@@ -290,7 +290,8 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null) 
     } else if (el.type === 'C') {
       const v = vN(el.n1) - vN(el.n2);
       const i = isDC ? 0 : (el.iCur !== undefined ? el.iCur : el.iPrev || 0);
-      addMetric(el.name, 'C', i, v * i);
+      const pDiss = (el.esr || 0) > 0 ? i * i * el.esr : Math.abs(v * i);
+      addMetric(el.name, 'C', i, pDiss);
     } else if (el.type === 'L') {
       const i = xSol[circuit.numNodes + el.branch] || 0;
       addMetric(el.name, 'L', i, i * i * el.esr);
@@ -442,14 +443,19 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         stampG(el.n1, el.n2, 1 / rEff);
       } else if (el.type === 'C') {
         if (!isDC && dt > 0) {
+          const esr = el.esr || 0;
           if (method === 'TRAP') {
-            const geq = (2 * el.val) / dt;
-            const ieq = geq * el.vPrev + el.iPrev;
+            const gc = (2 * el.val) / dt;
+            const denom = 1 + gc * esr;
+            const geq = gc / denom;
+            const ieq = (gc * el.vPrev + el.iPrev) / denom;
             stampG(el.n1, el.n2, geq);
             stampI(el.n1, el.n2, -ieq);
           } else {
-            const geq = el.val / dt;
-            const ieq = geq * el.vPrev;
+            const gc = el.val / dt;
+            const denom = 1 + gc * esr;
+            const geq = gc / denom;
+            const ieq = (gc * el.vPrev) / denom;
             stampG(el.n1, el.n2, geq);
             stampI(el.n1, el.n2, -ieq);
           }
@@ -889,12 +895,21 @@ export function runCircuitAnalysis(circuit, config) {
           const v1 = el.n1 >= 0 ? xCur[el.n1] : 0;
           const v2 = el.n2 >= 0 ? xCur[el.n2] : 0;
           const vNew = v1 - v2;
-          const iNew = s === 0 ? 0 : (method === 'TRAP'
-            ? ((2 * el.val) / dt) * (vNew - el.vPrev) - el.iPrev
-            : (el.val / dt) * (vNew - el.vPrev));
+          const esr = el.esr || 0;
+          let iNew = 0;
+          if (s > 0) {
+            if (method === 'TRAP') {
+              const gc = (2 * el.val) / dt;
+              const denom = 1 + gc * esr;
+              iNew = (gc * (vNew - el.vPrev) - el.iPrev) / denom;
+            } else {
+              const gc = el.val / dt;
+              iNew = (gc * (vNew - el.vPrev)) / (1 + gc * esr);
+            }
+          }
           el.iCur = iNew;
           el.iPrev = iNew;
-          el.vPrev = vNew;
+          el.vPrev = vNew - iNew * esr;
         } else if (el.type === 'L') {
           const v1 = el.n1 >= 0 ? xCur[el.n1] : 0;
           const v2 = el.n2 >= 0 ? xCur[el.n2] : 0;
@@ -967,7 +982,14 @@ export function runCircuitAnalysis(circuit, config) {
         if (el.type === 'R') {
           stampAC(el.n1, el.n2, 1 / el.val, 0);
         } else if (el.type === 'C') {
-          stampAC(el.n1, el.n2, 0, w * el.val);
+          const esr = el.esr || 0;
+          if (esr > 0) {
+            const wc = w * el.val;
+            const denom = 1 + wc * wc * esr * esr;
+            stampAC(el.n1, el.n2, (wc * wc * esr) / denom, wc / denom);
+          } else {
+            stampAC(el.n1, el.n2, 0, w * el.val);
+          }
         } else if (el.type === 'L') {
           const br = circuit.numNodes + el.branch;
           if (el.n1 >= 0) { A[el.n1][br].re += 1; A[br][el.n1].re += 1; }

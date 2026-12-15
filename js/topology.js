@@ -112,8 +112,11 @@ export function updateTopologyAndNetlist() {
     const n = pins.map(p => APP.nodeMap[pointKey(p.x, p.y)] || '0');
     const p = c.props || {};
 
-    if (c.type === 'R' || c.type === 'C') {
+    if (c.type === 'R') {
       lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '1k'}`);
+    } else if (c.type === 'C') {
+      const esrNote = p.esr && parseSpiceValue(p.esr) > 0 ? ` ; ESR=${p.esr}` : '';
+      lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
     } else if (c.type === 'L') {
       lines.push(`${c.name} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
     } else if (c.type === 'XFMR') {
@@ -289,7 +292,7 @@ export function buildCircuitElementsFromSchematic() {
       const sub = APP.spiceSubckts[p.model];
       if (sub) expandSubcktElement(c.name, nodes, sub);
     } else if (c.type === 'C') {
-      elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), vPrev: 0, iPrev: 0 });
+      elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), esr: Math.max(0, parseSpiceValue(p.esr || '0')), vPrev: 0, iPrev: 0 });
     } else if (c.type === 'L') {
       elements.push({
         type: 'L', name: c.name, n1: nodes[0], n2: nodes[1],

@@ -154,6 +154,9 @@ export function applyModelToComponent(comp, modelName) {
     if (p.LAMBDA) comp.props.lambda = p.LAMBDA;
     if (p.W) comp.props.w = p.W;
     if (p.L) comp.props.l = p.L;
+  } else if (comp.type === 'C') {
+    if (p.C) comp.props.value = p.C;
+    if (p.ESR !== undefined) comp.props.esr = p.ESR;
   } else if (comp.type === 'L') {
     if (p.L) comp.props.value = p.L;
     if (p.ESR) comp.props.esr = p.ESR;
@@ -349,7 +352,12 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
     } else if (kind === 'C') {
       const icMatch = raw.match(/\bIC\s*=\s*([^\s]+)/i);
       const icVal = icMatch ? parseSpiceValue(icMatch[1]) : null;
-      elements.push({ type: 'C', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), val: Math.max(1e-15, parseSpiceValue(tokens[3])), vPrev: icVal ?? 0, iPrev: 0, ic: icVal });
+      const mod = modMap[tokens[3]];
+      const mp = mod?.params || {};
+      const capVal = mod ? parseSpiceValue(mp.C || '100n') : parseSpiceValue(tokens[3]);
+      const esrMatch = raw.match(/\bESR\s*=\s*([^\s]+)/i);
+      const esrVal = Math.max(0, esrMatch ? parseSpiceValue(esrMatch[1]) : parseSpiceValue(mp.ESR || '0'));
+      elements.push({ type: 'C', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), val: Math.max(1e-15, capVal), esr: esrVal, vPrev: icVal ?? 0, iPrev: 0, ic: icVal });
     } else if (kind === 'E') {
       const valM = raw.match(/\bVALUE\s*=\s*(.+)$/i);
       if (valM) {

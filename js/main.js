@@ -11,6 +11,7 @@ import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, b
 import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { PRESET_CIRCUITS } from './presets.js';
+import { initComponentStudio } from './component-studio.js';
 
 function autoCreateInitialProbes(nodeNames) {
   const maxProbes = Math.min(4, nodeNames.length);
@@ -600,7 +601,9 @@ function renderPropertyInspector() {
   if (comp.type === 'R') {
     addField('Resistencia (Ω)', 'value');
   } else if (comp.type === 'C') {
+    addModelSelector(['C']);
     addField('Capacitancia (F)', 'value');
+    addField('ESR (Ω)', 'esr');
   } else if (comp.type === 'L') {
     addModelSelector(['L']);
     addField('Inductancia L (H)', 'value');
@@ -1553,10 +1556,36 @@ document.getElementById('btnImportJSON').addEventListener('click', () => {
   }
 });
 
-window.addEventListener('resize', resizeCanvases);
-window.addEventListener('load', () => {
+initComponentStudio({
+  onSaveModel: ({ name, compatType, nativeModel }) => {
+    const editor = document.getElementById('spiceLibraryEditor');
+    const current = (editor.value || '').trim();
+    const escName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const replaceRe = new RegExp(`^\\.MODEL\\s+${escName}\\b.*$`, 'im');
+    const updated = replaceRe.test(current)
+      ? current.replace(replaceRe, nativeModel)
+      : (current ? `${current}\n${nativeModel}` : nativeModel);
+    loadAndApplyLibraryText(updated, true);
+    if (COMPONENT_DEFS[compatType]) {
+      setTool('place', compatType);
+      APP.placeModel = name;
+      renderParsedModelsCatalog();
+    }
+    showToast(`Componente "${name}" guardado en librería (${compatType})`);
+  },
+  onNotify: msg => showToast(msg)
+});
+
+function bootWebSpiceApp() {
   buildComponentPalette();
   loadAndApplyLibraryText(DEFAULT_SPICE_LIBRARY, false);
   resizeCanvases();
   loadPreset('rc_lowpass');
-});
+}
+
+window.addEventListener('resize', resizeCanvases);
+if (document.readyState === 'complete') {
+  bootWebSpiceApp();
+} else {
+  window.addEventListener('load', bootWebSpiceApp);
+}

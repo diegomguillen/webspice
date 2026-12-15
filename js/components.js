@@ -8,7 +8,7 @@ import { APP } from './state.js';
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
   NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, SUBCKT: 55, ELOAD: 40,
-  V: 0, V1P: 0, I: 0, C: 0
+  V: 0, V1P: 0, I: 0, C: 45
 };
 
 export const COMPONENT_DEFS = {
@@ -110,7 +110,7 @@ export const COMPONENT_DEFS = {
     category: 'Pasivos',
     color: '#34d399',
     pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
-    defaultProps: { value: '100n' }
+    defaultProps: { model: '', value: '100n', esr: '0' }
   },
   L: {
     label: 'Bobina / Inductor (L)',
@@ -341,6 +341,10 @@ export const DEFAULT_SPICE_LIBRARY = `* Librería Estándar WebSPICE (.MODEL)
 .MODEL IRF9540N PMOS(VTO=-3.5 KP=2.5 LAMBDA=0.015)
 .MODEL BS250 PMOS(VTO=-2.2 KP=0.18 LAMBDA=0.02)
 .MODEL BSS84 PMOS(VTO=-1.7 KP=0.09 LAMBDA=0.02)
+
+* Condensadores Electrolíticos (C y ESR)
+.MODEL CAP_100u_25V_EL C(C=100u ESR=0.45 VRATED=25 IRIPPLE=320m)
+.MODEL CAP_470u_35V_EL C(C=470u ESR=0.14 VRATED=35 IRIPPLE=850m)
 
 * Bobinas / Inductores Reales y Bobinas Acopladas (Transformadores)
 .MODEL IND_10uH_RF L(L=10u ESR=0.08 ISAT=1.5)
