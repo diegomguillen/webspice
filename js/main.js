@@ -281,19 +281,30 @@ function renderParsedModelsCatalog() {
     showToast(`Seleccionado para colocar: ${modelName}`);
   };
 
+  const escapeHtml = (str) => String(str || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
   subList.forEach(s => {
     const isActive = APP.placeModel === s.name;
     const card = document.createElement('div');
-    card.className = `bg-lab-surface/80 border ${isActive ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-purple-500/40 hover:border-purple-400'} rounded-lg p-2 space-y-0.5 cursor-pointer transition`;
+    const borderCls = s.pinStatus === 'mismatch'
+      ? (isActive ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-amber-500/60 hover:border-amber-400')
+      : (isActive ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-purple-500/40 hover:border-purple-400');
+    card.className = `bg-lab-surface/80 border ${borderCls} rounded-lg p-2 space-y-0.5 cursor-pointer transition`;
+    const pinSummaryText = s.pinSummary || s.pins.join(', ');
+    const pinBadgeColor = s.pinStatus === 'ok' ? 'text-emerald-300' : (s.pinStatus === 'mismatch' ? 'text-amber-300' : 'text-slate-400');
+    const warnHtml = s.pinWarning
+      ? `<div class="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5 mt-1 leading-tight">⚠ ${escapeHtml(s.pinWarning)}</div>`
+      : '';
     card.innerHTML = `
       <div class="flex items-center justify-between gap-1">
-        <span class="font-bold text-purple-300 truncate">${s.name}</span>
+        <span class="font-bold text-purple-300 truncate">${escapeHtml(s.name)}</span>
         <div class="flex items-center gap-1 shrink-0">
           <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 border border-purple-500/40">${s.isOthers ? 'Others' : '.SUBCKT ' + (s.compatType || s.pins.length + 'P')}</span>
           <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
         </div>
       </div>
-      <div class="text-[10px] text-slate-400 truncate">${s.lines.length} elementos internos · Pines: ${s.pins.join(', ')}</div>
+      <div class="text-[10px] text-slate-400 truncate">${s.lines.length} elem. · <span class="${pinBadgeColor} font-mono">Pines: ${escapeHtml(pinSummaryText)}</span></div>
+      ${warnHtml}
     `;
     card.querySelector('.btn-del-lib').addEventListener('click', e => {
       e.stopPropagation();
@@ -611,6 +622,29 @@ function renderPropertyInspector() {
       showToast(`Modelo ${sel.value} asignado a ${comp.name}`);
     });
     wrap.appendChild(sel);
+    const activeSub = APP.spiceSubckts[comp.props.model];
+    if (activeSub) {
+      const nList = pins.map(p => APP.nodeMap[pointKey(p.x, p.y)] || '?');
+      const subOrderNodes = (['NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type))
+        ? [nList[1], nList[0], nList[2]]
+        : nList;
+      const pinPairs = activeSub.pins.map((pName, idx) => {
+        const info = activeSub.pinInfo?.[idx];
+        const roleTag = info?.role && info.role.toUpperCase() !== pName.toUpperCase() ? `→${info.role}` : '';
+        const nodeTag = subOrderNodes[idx] !== undefined ? subOrderNodes[idx] : '0';
+        return `${pName}${roleTag} (${nodeTag})`;
+      }).join(' · ');
+      const pinBox = document.createElement('div');
+      pinBox.className = `mt-1.5 rounded px-2 py-1 text-[10px] font-mono border ${activeSub.pinStatus === 'mismatch' ? 'bg-amber-500/10 border-amber-500/40 text-amber-200' : 'bg-[#070a10] border-emerald-500/30 text-emerald-300'}`;
+      pinBox.textContent = `Pines .SUBCKT: ${pinPairs}`;
+      wrap.appendChild(pinBox);
+      if (activeSub.pinWarning) {
+        const warnBox = document.createElement('div');
+        warnBox.className = 'mt-1 rounded px-2 py-1 text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-300 leading-tight';
+        warnBox.textContent = `⚠ ${activeSub.pinWarning}`;
+        wrap.appendChild(warnBox);
+      }
+    }
     fieldsBox.appendChild(wrap);
   };
 

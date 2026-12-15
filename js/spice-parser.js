@@ -5,6 +5,112 @@
 import { parseSpiceValue } from './utils.js';
 import { APP } from './state.js';
 
+export function analyzeSubcktPins(sub, globalModels = {}) {
+  const EXPECTED_BY_TYPE = {
+    NPN: ['C', 'B', 'E'],
+    PNP: ['C', 'B', 'E'],
+    NMOS: ['D', 'G', 'S'],
+    PMOS: ['D', 'G', 'S'],
+    D: ['A', 'K'],
+    DZ: ['A', 'K'],
+    DS: ['A', 'K'],
+    TVS: ['A', 'K']
+  };
+  const expected = EXPECTED_BY_TYPE[sub.compatType] || null;
+  const pins = sub.pins || [];
+  const nodeRoles = {};
+
+  const normalizeRole = (rawToken) => {
+    const t = String(rawToken || '').trim().toUpperCase().replace(/[^A-Z0-9+_-]/g, '');
+    if (!t) return null;
+    if (['C', 'COL', 'COLLECTOR', 'COLECTOR'].includes(t) || /_C$/.test(t)) return 'C';
+    if (['B', 'BASE'].includes(t) || /_B$/.test(t)) return 'B';
+    if (['E', 'EMIT', 'EMITTER', 'EMISOR'].includes(t) || /_E$/.test(t)) return 'E';
+    if (['D', 'DRAIN', 'DRENADOR'].includes(t) || /_D$/.test(t)) return 'D';
+    if (['G', 'GATE', 'PUERTA'].includes(t) || /_G$/.test(t)) return 'G';
+    if (['S', 'SRC', 'SOURCE', 'FUENTE'].includes(t) || /_S$/.test(t)) return 'S';
+    if (['A', 'ANODE', 'ANODO', '+'].includes(t) || /_A$/.test(t)) return 'A';
+    if (['K', 'CAT', 'CATHODE', 'CATODO', '-'].includes(t) || /_K$/.test(t)) return 'K';
+    return null;
+  };
+
+  const assignRole = (node, role) => {
+    if (!node || node === '0' || node.toUpperCase() === 'GND' || !role) return;
+    if (!nodeRoles[node]) nodeRoles[node] = role;
+  };
+
+  const seriesPairs = [];
+  for (const sl of (sub.lines || [])) {
+    const toks = sl.trim().split(/\s+/);
+    const kind = toks[0]?.[0]?.toUpperCase();
+    if (kind === 'Q' && toks.length >= 5) {
+      assignRole(toks[1], 'C');
+      assignRole(toks[2], 'B');
+      assignRole(toks[3], 'E');
+    } else if ((kind === 'M' || kind === 'J') && toks.length >= 5) {
+      assignRole(toks[1], 'D');
+      assignRole(toks[2], 'G');
+      assignRole(toks[3], 'S');
+    } else if (kind === 'D' && toks.length >= 4) {
+      assignRole(toks[1], 'A');
+      assignRole(toks[2], 'K');
+    } else if ((kind === 'R' || kind === 'L') && toks.length >= 4) {
+      seriesPairs.push([toks[1], toks[2]]);
+    }
+  }
+
+  for (const [n1, n2] of seriesPairs) {
+    if (pins.includes(n1) && !nodeRoles[n1] && nodeRoles[n2]) nodeRoles[n1] = nodeRoles[n2];
+    if (pins.includes(n2) && !nodeRoles[n2] && nodeRoles[n1]) nodeRoles[n2] = nodeRoles[n1];
+  }
+
+  const commentHints = {};
+  for (const cLine of (sub.comments || [])) {
+    const arrowMatches = cLine.matchAll(/(?:node|pin)?\s*([^\s:=->]+)\s*(?:->|=>|=|:)\s*([^\s,;]+)/gi);
+    for (const m of arrowMatches) {
+      const r = normalizeRole(m[2]);
+      if (r && pins.includes(m[1])) commentHints[m[1]] = r;
+    }
+  }
+
+  const pinInfo = pins.map((pin, idx) => {
+    const role = normalizeRole(pin) || nodeRoles[pin] || commentHints[pin] || null;
+    return {
+      pin,
+      role,
+      expected: expected?.[idx] || null
+    };
+  });
+
+  const pinSummary = pinInfo.map((p, idx) => {
+    if (p.role && p.role.toUpperCase() !== p.pin.toUpperCase()) return `${p.pin}→${p.role}`;
+    if (p.role) return p.role;
+    return expected?.[idx] ? `${p.pin}(${expected[idx]}?)` : p.pin;
+  }).join(' · ');
+
+  let pinStatus = 'unknown';
+  let pinWarning = null;
+  if (expected) {
+    const detectedRoles = pinInfo.map(p => p.role);
+    const hasMismatch = expected.some((expRole, idx) => detectedRoles[idx] && detectedRoles[idx] !== expRole);
+    if (hasMismatch) {
+      pinStatus = 'mismatch';
+      pinWarning = `Orden detectado [${detectedRoles.map((r, i) => r || pins[i]).join(', ')}] ≠ esperado [${expected.join(', ')}]`;
+    } else if (pins.length > expected.length) {
+      pinStatus = 'mismatch';
+      const extra = pins.slice(expected.length).join(', ');
+      pinWarning = `El .SUBCKT tiene ${pins.length} pines (el símbolo usa ${expected.length}: ${expected.join(', ')}); pin extra (${extra}) irá a GND`;
+    } else if (pins.length < expected.length) {
+      pinStatus = 'mismatch';
+      pinWarning = `El .SUBCKT tiene solo ${pins.length} pin(es); el símbolo espera ${expected.length} (${expected.join(', ')})`;
+    } else if (detectedRoles.every(Boolean)) {
+      pinStatus = 'ok';
+    }
+  }
+
+  return { pinInfo, expectedOrder: expected, pinSummary, pinStatus, pinWarning };
+}
+
 export function parseSpiceLibraryText(text) {
   const models = {};
   const subckts = {};
@@ -17,12 +123,18 @@ export function parseSpiceLibraryText(text) {
     if (!trimmed || trimmed.startsWith(';')) continue;
     if (trimmed.startsWith('*')) {
       if (/^\*\s*@others\b/i.test(trimmed)) joinedLines.push('__OTHERS_MARKER__');
+      else joinedLines.push(`__COMMENT__${trimmed}`);
       continue;
     }
     const noComment = trimmed.split(/[;$]/)[0].trim();
     if (!noComment) continue;
     if (noComment.startsWith('+') && joinedLines.length > 0) {
-      joinedLines[joinedLines.length - 1] += ' ' + noComment.slice(1).trim();
+      for (let ji = joinedLines.length - 1; ji >= 0; ji--) {
+        if (!joinedLines[ji].startsWith('__COMMENT__') && joinedLines[ji] !== '__OTHERS_MARKER__') {
+          joinedLines[ji] += ' ' + noComment.slice(1).trim();
+          break;
+        }
+      }
     } else {
       joinedLines.push(noComment);
     }
@@ -45,9 +157,17 @@ export function parseSpiceLibraryText(text) {
 
   let currentSub = null;
   let nextIsOthers = false;
+  let recentComments = [];
   for (const line of joinedLines) {
     if (line === '__OTHERS_MARKER__') {
       nextIsOthers = true;
+      continue;
+    }
+    if (line.startsWith('__COMMENT__')) {
+      const cText = line.slice('__COMMENT__'.length);
+      if (currentSub) currentSub.comments.push(cText);
+      else recentComments.push(cText);
+      if (recentComments.length > 30) recentComments.shift();
       continue;
     }
     const subStart = line.match(/^\.SUBCKT\s+([^\s]+)\s+(.+)$/i);
@@ -57,10 +177,12 @@ export function parseSpiceLibraryText(text) {
         pins: subStart[2].trim().split(/\s+/),
         lines: [],
         models: {},
+        comments: [...recentComments],
         rawLines: nextIsOthers ? ['* @others', line] : [line],
         isOthers: nextIsOthers
       };
       nextIsOthers = false;
+      recentComments = [];
       continue;
     }
     if (currentSub) {
@@ -85,6 +207,7 @@ export function parseSpiceLibraryText(text) {
           }
         }
         currentSub.compatType = compatType;
+        Object.assign(currentSub, analyzeSubcktPins(currentSub, models));
         currentSub.raw = currentSub.rawLines.join('\n');
         subckts[currentSub.name] = currentSub;
         currentSub = null;
@@ -102,6 +225,7 @@ export function parseSpiceLibraryText(text) {
     if (/^\.MODEL\b/i.test(line)) {
       const mod = parseModelLine(line);
       if (mod) models[mod.name] = mod;
+      recentComments = [];
     }
   }
   return { models, subckts };

@@ -239,3 +239,29 @@ D1 1 2 D_LTST-C191KRKT
   assert.ok(Math.abs(simResult.traces['I(XD1)'][0] - 4.54e-3) < 0.15e-3, `I_LED esperado ~4.5mA, obtenido ${simResult.traces['I(XD1)'][0]}`);
   assert.ok(Math.abs(Math.abs(simResult.traces['I(V_HALL)'][0]) - 1.12e-3) < 0.02e-3, `I_HALL esperado ~1.12mA, obtenido ${simResult.traces['I(V_HALL)'][0]}`);
 });
+
+test('parseSpiceLibraryText detecta orden de pines de .SUBCKT y advierte si no coincide', () => {
+  const lib = `
+.SUBCKT mun2237t1g 1 2 3
+QOUT 1 4 3 qmodel
+R1 2 4 47000
+R2 4 3 22000
+.MODEL qmodel npn IS=1e-13 BF=270
+.ENDS
+.SUBCKT FET_GDS G D S
+M1 D G S S MMOD
+.MODEL MMOD NMOS(VTO=2 KP=1)
+.ENDS
+.SUBCKT FET_4PIN D G S TJ
+M1 D G S S MMOD
+.MODEL MMOD NMOS(VTO=2 KP=1)
+.ENDS
+`;
+  const parsed = parseSpiceLibraryText(lib);
+  assert.equal(parsed.subckts.mun2237t1g.pinStatus, 'ok');
+  assert.deepEqual(parsed.subckts.mun2237t1g.pinInfo.map(p => p.role), ['C', 'B', 'E']);
+  assert.equal(parsed.subckts.FET_GDS.pinStatus, 'mismatch');
+  assert.ok(parsed.subckts.FET_GDS.pinWarning.includes('G, D, S'));
+  assert.equal(parsed.subckts.FET_4PIN.pinStatus, 'mismatch');
+  assert.ok(parsed.subckts.FET_4PIN.pinWarning.includes('4 pines'));
+});
