@@ -146,6 +146,8 @@ export const SCHEMATIC_SHORTCUTS = {
   r: { kind: 'place', target: 'R', label: 'R' },
   c: { kind: 'place', target: 'C', label: 'C' },
   l: { kind: 'place', target: 'L', label: 'L' },
+  pi: { kind: 'place', target: 'TRACE', label: 'PI' },
+  vi: { kind: 'place', target: 'VIA', label: 'VI' },
   npn: { kind: 'place', target: 'NPN', label: 'NPN' },
   pnp: { kind: 'place', target: 'PNP', label: 'PNP' },
   mn: { kind: 'place', target: 'NMOS', label: 'MN' },

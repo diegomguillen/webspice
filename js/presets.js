@@ -396,6 +396,68 @@ export const PRESET_CIRCUITS = {
     ]
   },
 
+  tl431_shunt_regulator: {
+    simType: 'TRAN',
+    tranStop: '20m',
+    tranStep: '50u',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vin', x: -180, y: 0, rotation: 0, props: { wave: 'SIN', dc: '10', acMag: '1', sinOffset: '10', sinAmp: '2', sinFreq: '100' } },
+      { id: 'c2', type: 'R', name: 'Rs', x: -100, y: -40, rotation: 0, props: { value: '330' } },
+      { id: 'c3', type: 'SUBCKT', name: 'U1', x: 20, y: 0, rotation: 0, props: { model: 'TL431', pins: ['1', '2', '3'] } },
+      { id: 'c4', type: 'R', name: 'Rtop', x: 120, y: 0, rotation: 90, props: { value: '10k' } },
+      { id: 'c5', type: 'R', name: 'Rbot', x: 120, y: 80, rotation: 90, props: { value: '10k' } },
+      { id: 'c6', type: 'R', name: 'Rload', x: 200, y: 40, rotation: 90, props: { value: '1k' } },
+      { id: 'c7', type: 'GND', name: 'GND1', x: -180, y: 60, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND2', x: -20, y: 40, rotation: 0, props: {} },
+      { id: 'c9', type: 'GND', name: 'GND3', x: 120, y: 140, rotation: 0, props: {} },
+      { id: 'c10', type: 'GND', name: 'GND4', x: 200, y: 100, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -180, y1: -40, x2: -140, y2: -40 },
+      { id: 'w2', x1: -60, y1: -40, x2: 200, y2: -40 },
+      { id: 'w3', x1: 60, y1: 0, x2: 60, y2: -40 },
+      { id: 'w4', x1: 200, y1: -40, x2: 200, y2: 0 },
+      { id: 'w5', x1: -20, y1: -20, x2: -60, y2: -20 },
+      { id: 'w6', x1: -60, y1: -20, x2: -60, y2: 60 },
+      { id: 'w7', x1: -60, y1: 60, x2: 80, y2: 60 },
+      { id: 'w8', x1: 80, y1: 60, x2: 80, y2: 40 },
+      { id: 'w9', x1: 80, y1: 40, x2: 120, y2: 40 }
+    ],
+    probes: [
+      { id: 'p1', x: -160, y: -40, kind: 'V', unit: 'V', nodeName: 'N001', color: '#00e5ff', label: 'Vin_8a12V', visible: true },
+      { id: 'p2', x: 160, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#10b981', label: 'Vout_5V', visible: true },
+      { id: 'p3', x: 80, y: 40, kind: 'V', unit: 'V', nodeName: 'N003', color: '#f59e0b', label: 'Vref_2V5', visible: true }
+    ]
+  },
+
+  el357_optocoupler: {
+    simType: 'TRAN',
+    tranStop: '3m',
+    tranStep: '10u',
+    components: [
+      { id: 'c1', type: 'VPULSE', name: 'Vctrl', x: -200, y: 0, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '0', pulseV1: '0', pulseV2: '5', pulseFreq: '1k', pulseDuty: '50' } },
+      { id: 'c2', type: 'R', name: 'R_LED', x: -120, y: -40, rotation: 0, props: { value: '220' } },
+      { id: 'c3', type: 'SUBCKT', name: 'X1', x: 0, y: 0, rotation: 0, props: { model: 'EL357', pins: ['1', '2', '3', '4'], subcktParams: { CTR_VAL: '100' } } },
+      { id: 'c4', type: 'R', name: 'R_pullup', x: 160, y: -40, rotation: 90, props: { value: '1k' } },
+      { id: 'c5', type: 'V1P', name: 'Vcc', x: 160, y: -100, rotation: 0, props: { wave: 'DC', dc: '12', acMag: '0' } },
+      { id: 'c6', type: 'GND', name: 'GND1', x: -200, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND2', x: -40, y: 40, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND3', x: 40, y: 40, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -200, y1: -40, x2: -160, y2: -40 },
+      { id: 'w2', x1: -80, y1: -40, x2: -40, y2: -40 },
+      { id: 'w3', x1: -40, y1: -40, x2: -40, y2: -20 },
+      { id: 'w4', x1: 40, y1: -20, x2: 160, y2: -20 },
+      { id: 'w5', x1: 160, y1: -20, x2: 160, y2: 0 }
+    ],
+    probes: [
+      { id: 'p1', x: -180, y: -40, kind: 'V', unit: 'V', nodeName: 'N001', color: '#00e5ff', label: 'V_Ctrl_5V', visible: true },
+      { id: 'p2', x: 100, y: -20, kind: 'V', unit: 'V', nodeName: 'N003', color: '#10b981', label: 'Vout_12V', visible: true },
+      { id: 'p3', x: -120, y: -40, kind: 'I', unit: 'A', traceKey: 'I(R_LED)', nodeName: 'R_LED', compName: 'R_LED', color: '#f59e0b', label: 'I(R_LED)', visible: true }
+    ]
+  },
+
   coil_flyback_diode: {
     simType: 'TRAN',
     tranStop: '8m',
@@ -485,6 +547,42 @@ export const PRESET_CIRCUITS = {
       { id: 'p2', x: -80, y: -40, kind: 'V', unit: 'V', nodeName: 'N002', color: '#f43f5e', label: 'V_TVS', labelDx: -20, labelDy: -30, visible: true },
       { id: 'p3', x: 200, y: -40, kind: 'V', unit: 'V', nodeName: 'N003', color: '#10b981', label: 'V_GPIO_MCU', labelDx: 6, labelDy: -26, visible: true },
       { id: 'p4', x: -80, y: 0, kind: 'I', unit: 'A', traceKey: 'I(D_TVS)', nodeName: 'D_TVS', compName: 'D_TVS', color: '#f59e0b', label: 'I(D_TVS)', labelDx: -64, labelDy: 6, visible: true }
+    ]
+  },
+
+  pcb_bypass_decoupling: {
+    simType: 'TRAN',
+    tranStop: '1.5u',
+    tranStep: '2n',
+    tranMethod: 'BE',
+    components: [
+      { id: 'c1', type: 'V', name: 'V_5V', x: -320, y: 0, rotation: 0, props: { wave: 'DC', dc: '5', acMag: '0' } },
+      { id: 'c2', type: 'TRACE', name: 'TR_Pista', x: -220, y: -40, rotation: 0, props: { lengthMm: '50', widthMm: '0.3', copperUm: '35', planeHeightMm: '0' } },
+      { id: 'c3', type: 'VIA', name: 'VIA_Vcc', x: -80, y: -40, rotation: 0, props: { drillMm: '0.3', pcbThicknessMm: '1.6', platingUm: '20', count: '1' } },
+      { id: 'c4', type: 'SW', name: 'S_Bypass', x: 20, y: 0, rotation: 90, props: { state: 'CLOSED', rOn: '0.01', rOff: '100Meg' } },
+      { id: 'c5', type: 'C', name: 'C_bypass', x: 20, y: 80, rotation: 90, props: { value: '470n', esr: '0.015' } },
+      { id: 'c6', type: 'R', name: 'R_IC', x: 200, y: 0, rotation: 90, props: { value: '12' } },
+      { id: 'c7', type: 'NMOS', name: 'Q_IC', x: 180, y: 80, rotation: 0, props: { model: '2N7000', vto: '1.8', kp: '2.5', lambda: '0.01', w: '1', l: '1' } },
+      { id: 'c8', type: 'VPULSE', name: 'V_clk', x: 100, y: 120, rotation: 0, props: { wave: 'PULSE', dc: '0', acMag: '0', pulseV1: '0', pulseV2: '5', pulseFreq: '2Meg', pulseDuty: '25' } },
+      { id: 'c9', type: 'GND', name: 'GND1', x: -320, y: 60, rotation: 0, props: {} },
+      { id: 'c10', type: 'GND', name: 'GND2', x: 20, y: 140, rotation: 0, props: {} },
+      { id: 'c11', type: 'GND', name: 'GND3', x: 200, y: 140, rotation: 0, props: {} },
+      { id: 'c12', type: 'GND', name: 'GND4', x: 100, y: 180, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -320, y1: -40, x2: -260, y2: -40 },
+      { id: 'w2', x1: -180, y1: -40, x2: -120, y2: -40 },
+      { id: 'w3', x1: -40, y1: -40, x2: 200, y2: -40 },
+      { id: 'w4', x1: 100, y1: 80, x2: 140, y2: 80 }
+    ],
+    probes: [
+      { id: 'p1', x: -290, y: -40, kind: 'V', unit: 'V', nodeName: 'N001', color: '#38bdf8', label: 'V_5V_Fuente', labelDx: -30, labelDy: -34, visible: true },
+      { id: 'p2', x: 110, y: -40, kind: 'V', unit: 'V', nodeName: 'N004', color: '#10b981', label: 'VCC_IC', labelDx: -18, labelDy: -34, visible: true },
+      { id: 'p3', x: 20, y: 80, kind: 'I', unit: 'A', traceKey: 'I(C_bypass)', nodeName: 'C_bypass', compName: 'C_bypass', color: '#f59e0b', label: 'I(C_bypass)', labelDx: 14, labelDy: -8, visible: true },
+      { id: 'p4', x: 200, y: 0, kind: 'I', unit: 'A', traceKey: 'I(R_IC)', nodeName: 'R_IC', compName: 'R_IC', color: '#a855f7', label: 'I(R_IC)', labelDx: 14, labelDy: -8, visible: true }
+    ],
+    notes: [
+      { id: 'n_bypass', x: -300, y: 120, text: 'Cambia S_Bypass (CLOSED ↔ OPEN) en Propiedades\npara ver el colapso/rebote de VCC_IC sin desacoplo.' }
     ]
   }
 };

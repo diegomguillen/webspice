@@ -101,12 +101,12 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
     'tool:wire', 'tool:select', 'place:GND', 'place:R', 'place:C', 'place:L'
   ]);
 
-  // 2 letras: dr, dz, ds, dt, mn, mp (mezclando mayús/minús)
+  // 2 letras: dr, dz, ds, dt, mn, mp, pi, vi (mezclando mayús/minús)
   fired.length = 0;
-  for (const seq of [['D', 'r'], ['d', 'Z'], ['D', 'S'], ['d', 't'], ['m', 'N'], ['M', 'p']]) {
+  for (const seq of [['D', 'r'], ['d', 'Z'], ['D', 'S'], ['d', 't'], ['m', 'N'], ['M', 'p'], ['P', 'i'], ['v', 'I']]) {
     seq.forEach(k => matcher.feed(k));
   }
-  assert.deepEqual(fired.map(x => x.target), ['D', 'DZ', 'DS', 'TVS', 'NMOS', 'PMOS']);
+  assert.deepEqual(fired.map(x => x.target), ['D', 'DZ', 'DS', 'TVS', 'NMOS', 'PMOS', 'TRACE', 'VIA']);
 
   // 3 letras: npn y pnp sin disparar nota/sonda intermedias
   fired.length = 0;
@@ -121,6 +121,12 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
   await new Promise(r => setTimeout(r, 60));
   assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), ['tool:note']);
 
+  fired.length = 0;
+  matcher.feed('P');
+  assert.equal(fired.length, 0);
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), ['tool:probe']);
+
   // Verificar etiquetas en paleta lateral de COMPONENT_DEFS
   assert.equal(COMPONENT_DEFS.GND.shortcut, 'G');
   assert.equal(COMPONENT_DEFS.D.shortcut, 'DR');
@@ -134,6 +140,8 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
   assert.equal(COMPONENT_DEFS.PNP.shortcut, 'PNP');
   assert.equal(COMPONENT_DEFS.NMOS.shortcut, 'MN');
   assert.equal(COMPONENT_DEFS.PMOS.shortcut, 'MP');
+  assert.equal(COMPONENT_DEFS.TRACE.shortcut, 'PI');
+  assert.equal(COMPONENT_DEFS.VIA.shortcut, 'VI');
 });
 
 test('Arrastre de wires: cable conectado mantiene pines/uniones T, estira perpendiculares y cable suelto se traslada', () => {

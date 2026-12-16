@@ -3,8 +3,9 @@
 // ============================================================================
 
 import { DisjointSet, pointKey, isPointOnSegment, parseSpiceValue, formatSI } from './utils.js';
-import { APP } from './state.js';
-import { getComponentWorldPins, buildThermalPassiveElement } from './components.js';
+import { APP, getAmbientTempC } from './state.js';
+import { getComponentWorldPins, buildThermalPassiveElement, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
+import { createPrimitiveExpander, collectSubcktDependencies } from './spice-parser.js';
 
 export function getNodeAtWorldPoint(wx, wy) {
   const k = pointKey(wx, wy);
@@ -425,6 +426,14 @@ export function updateTopologyAndNetlist() {
       lines.push(`${spiceCardName('C', c.name)} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
     } else if (c.type === 'L') {
       lines.push(`${spiceCardName('L', c.name)} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
+    } else if (c.type === 'TRACE') {
+      const e = computePcbTraceElectricals(p, getAmbientTempC());
+      const lStr = formatSI(e.lH, 'H', 3).replace(/\s+/g, '');
+      lines.push(`${spiceCardName('L', c.name)} ${n[0]} ${n[1]} ${lStr} ; ESR=${e.rTemp.toPrecision(4)} R20=${e.r20.toPrecision(4)} PCB_TRACE L=${e.lengthMm}mm W=${e.widthMm}mm Cu=${e.copperUm}um`);
+    } else if (c.type === 'VIA') {
+      const e = computePcbViaElectricals(p, getAmbientTempC());
+      const lStr = formatSI(e.lH, 'H', 3).replace(/\s+/g, '');
+      lines.push(`${spiceCardName('L', c.name)} ${n[0]} ${n[1]} ${lStr} ; ESR=${e.rTemp.toPrecision(4)} R20=${e.r20.toPrecision(4)} PCB_VIA D=${e.drillMm}mm H=${e.pcbThicknessMm}mm N=${e.count}`);
     } else if (c.type === 'XFMR') {
       lines.push(`LP_${c.name} ${n[0]} ${n[1]} ${p.lp || '10m'} ; RP=${p.rp || '0.5'}`);
       lines.push(`LS_${c.name} ${n[2]} ${n[3]} ${p.ls || '10m'} ; RS=${p.rs || '0.5'}`);
@@ -470,7 +479,12 @@ export function updateTopologyAndNetlist() {
       const rm = p.rMode && p.rMode !== 'NOM' ? ` RMODE=${p.rMode}` : '';
       lines.push(`${spiceCardName('R', c.name)} ${n[0]} ${n[1]} ${p.model || '0ZCF0075FF2C'}${rm}`);
     } else if (c.type === 'SUBCKT' && p.model) {
-      lines.push(`${spiceSubcktName(c.name)} ${n.join(' ')} ${p.model}`);
+      const subObj = APP.spiceSubckts[p.model];
+      const paramEntries = Object.entries({ ...(subObj?.params || {}), ...(p.subcktParams || {}) });
+      const paramSuffix = paramEntries.length > 0
+        ? ` PARAMS: ${paramEntries.map(([k, v]) => `${k}=${v}`).join(' ')}`
+        : '';
+      lines.push(`${spiceSubcktName(c.name)} ${n.join(' ')} ${p.model}${paramSuffix}`);
     }
   }
 
@@ -483,12 +497,17 @@ export function updateTopologyAndNetlist() {
   if (usedModels.size > 0) {
     lines.push('');
     lines.push('* Modelos de Librería Asignados (.MODEL)');
-    usedModels.forEach(mName => {
-      const subObj = APP.spiceSubckts[mName];
+    const expandedNames = collectSubcktDependencies(Array.from(usedModels), APP.spiceSubckts);
+    const emittedSubs = new Set();
+    expandedNames.forEach(subName => {
+      const subObj = APP.spiceSubckts[subName];
       if (subObj) {
         lines.push(subObj.raw);
-        return;
+        emittedSubs.add(subName);
       }
+    });
+    usedModels.forEach(mName => {
+      if (emittedSubs.has(mName) || APP.spiceSubckts[mName]) return;
       const mObj = APP.spiceModels[mName];
       if (mObj) {
         const spiceBaseType = ['DZ', 'DS', 'TVS'].includes(mObj.type) ? 'D' : mObj.type;
@@ -539,6 +558,7 @@ export function updateTopologyAndNetlist() {
     document.getElementById('netlistEditor').value = lines.join('\n');
     updateNodeListSummary();
   }
+  return lines.join('\n');
 }
 
 export function buildCircuitElementsFromSchematic() {
@@ -558,51 +578,20 @@ export function buildCircuitElementsFromSchematic() {
   };
 
   const elements = [];
+  const rawCouplings = [];
   let branchCount = 0;
 
-  const expandSubcktElement = (compName, extNodes, sub) => {
-    const startIdx = elements.length;
-    const pinMap = {};
-    sub.pins.forEach((pName, i) => { pinMap[pName] = extNodes[i] !== undefined ? extNodes[i] : -1; });
-    const resolveSubNode = (nStr) => {
-      if (nStr === '0' || nStr.toUpperCase() === 'GND') return -1;
-      if (pinMap[nStr] !== undefined) return pinMap[nStr];
-      return ensureInternalNode(`${compName}_${nStr}`);
-    };
-    const subModels = { ...APP.spiceModels, ...sub.models };
-    for (const sl of sub.lines) {
-      const toks = sl.split(/\s+/);
-      const sName = `${compName}_${toks[0]}`;
-      const kind = toks[0][0].toUpperCase();
-      if (kind === 'R' && toks.length >= 4) {
-        elements.push({ type: 'R', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-6, parseSpiceValue(toks[3])) });
-      } else if (kind === 'C' && toks.length >= 4) {
-        elements.push({ type: 'C', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-15, parseSpiceValue(toks[3])), vPrev: 0, iPrev: 0 });
-      } else if (kind === 'L' && toks.length >= 4) {
-        elements.push({ type: 'L', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), val: Math.max(1e-12, parseSpiceValue(toks[3])), esr: 0.1, isat: 10, branch: branchCount++, iPrev: 0, vPrev: 0 });
-      } else if (kind === 'D' && toks.length >= 4) {
-        const mod = subModels[toks[3]];
-        const mp = mod?.params || {};
-        elements.push({ type: 'D', subType: mod?.type || 'D', name: sName, n1: resolveSubNode(toks[1]), n2: resolveSubNode(toks[2]), is: parseSpiceValue(mp.IS || '2.52n'), n: parseFloat(mp.N) || 1.752, bv: Math.abs(parseSpiceValue(mp.BV || '100')), ibv: parseSpiceValue(mp.IBV || '1m'), rs: Math.max(0, parseSpiceValue(mp.RS || '0.05')), dir: mp.DIR || 'UNI' });
-      } else if (kind === 'Q' && toks.length >= 5) {
-        const mod = subModels[toks[4]];
-        const mp = mod?.params || {};
-        elements.push({
-          type: mod?.type === 'PNP' ? 'PNP' : 'NPN', name: sName,
-          nC: resolveSubNode(toks[1]), nB: resolveSubNode(toks[2]), nE: resolveSubNode(toks[3]),
-          bf: parseFloat(mp.BF) || 150, br: parseFloat(mp.BR) || 1,
-          nf: parseFloat(mp.NF) || 1, nr: parseFloat(mp.NR) || 1,
-          is: parseSpiceValue(mp.IS || '1e-14'), vaf: parseSpiceValue(mp.VAF || '100')
-        });
-      } else if (kind === 'M' && toks.length >= 6) {
-        const mod = subModels[toks[5]];
-        const mp = mod?.params || {};
-        const mosType = mod?.type === 'PMOS' ? 'PMOS' : 'NMOS';
-        const kp = Math.max(1e-6, parseSpiceValue(mp.KP || '0.5'));
-        elements.push({ type: mosType, name: sName, nD: resolveSubNode(toks[1]), nG: resolveSubNode(toks[2]), nS: resolveSubNode(toks[3]), vto: parseSpiceValue(mp.VTO || (mosType === 'NMOS' ? '2.0' : '-2.0')), kp, lambda: Math.max(0, parseSpiceValue(mp.LAMBDA || '0.01')), beta: kp });
-      }
-    }
-    for (let ei = startIdx; ei < elements.length; ei++) elements[ei].subcktOwner = compName;
+  const { expandSubckt } = createPrimitiveExpander({
+    ensureNode: ensureInternalNode,
+    elements,
+    rawCouplings,
+    nextBranch: () => branchCount++,
+    allModels: APP.spiceModels,
+    allSubckts: APP.spiceSubckts
+  });
+
+  const expandSubcktElement = (compName, extNodes, sub, instParams = {}) => {
+    expandSubckt(compName, extNodes, sub, 0, instParams);
   };
 
   for (const c of APP.components) {
@@ -624,7 +613,7 @@ export function buildCircuitElementsFromSchematic() {
       elements.push({ type: 'R', name: c.name, n1: nodes[0], n2: nodes[1], val: rVal });
     } else if (c.type === 'SUBCKT') {
       const sub = APP.spiceSubckts[p.model];
-      if (sub) expandSubcktElement(c.name, nodes, sub);
+      if (sub) expandSubcktElement(c.name, nodes, sub, p.subcktParams || {});
     } else if (c.type === 'C') {
       elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), esr: Math.max(0, parseSpiceValue(p.esr || '0')), vPrev: 0, iPrev: 0 });
     } else if (c.type === 'L') {
@@ -633,6 +622,28 @@ export function buildCircuitElementsFromSchematic() {
         val: Math.max(1e-12, parseSpiceValue(p.value || '100u')),
         esr: Math.max(0, parseSpiceValue(p.esr || '0.1')),
         isat: Math.max(1e-3, parseSpiceValue(p.isat || '2.0')),
+        branch: branchCount++, iPrev: 0, vPrev: 0
+      });
+    } else if (c.type === 'TRACE') {
+      const e = computePcbTraceElectricals(p, 20);
+      elements.push({
+        type: 'L', name: c.name, n1: nodes[0], n2: nodes[1],
+        val: Math.max(1e-12, e.lH),
+        esr: Math.max(1e-6, e.r20),
+        tc1: e.alphaCu,
+        tRef: 20,
+        isat: 1e9,
+        branch: branchCount++, iPrev: 0, vPrev: 0
+      });
+    } else if (c.type === 'VIA') {
+      const e = computePcbViaElectricals(p, 20);
+      elements.push({
+        type: 'L', name: c.name, n1: nodes[0], n2: nodes[1],
+        val: Math.max(1e-12, e.lH),
+        esr: Math.max(1e-6, e.r20),
+        tc1: e.alphaCu,
+        tRef: 20,
+        isat: 1e9,
         branch: branchCount++, iPrev: 0, vPrev: 0
       });
     } else if (c.type === 'XFMR') {
@@ -781,5 +792,12 @@ export function buildCircuitElementsFromSchematic() {
     }
   }
 
-  return { nodeNames, nodeIdx, elements, numNodes: nodeNames.length, numBranches: branchCount };
+  const couplings = rawCouplings.map(c => {
+    const el1 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l1.toLowerCase());
+    const el2 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l2.toLowerCase());
+    if (!el1 || !el2) return null;
+    return { el1, el2, k: c.k, m: c.k * Math.sqrt(el1.val * el2.val) };
+  }).filter(Boolean);
+
+  return { nodeNames, nodeIdx, elements, couplings, numNodes: nodeNames.length, numBranches: branchCount };
 }

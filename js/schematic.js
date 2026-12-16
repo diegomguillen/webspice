@@ -3,8 +3,8 @@
 // ============================================================================
 
 import { GRID_SIZE, pointKey, isPointOnSegment, formatSI, getProbeBadgeBounds } from './utils.js';
-import { APP } from './state.js';
-import { COMPONENT_DEFS, getSubcktLocalPins, getComponentWorldPins } from './components.js';
+import { APP, getAmbientTempC } from './state.js';
+import { COMPONENT_DEFS, getSubcktLocalPins, getComponentWorldPins, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
 import { applyModelToComponent } from './spice-parser.js';
 
 export const schemCanvas = document.getElementById('schematicCanvas');
@@ -192,6 +192,46 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.lineTo(40, 0);
       ctx.stroke();
       break;
+
+    case 'TRACE':
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-20, 0);
+      ctx.moveTo(20, 0); ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillStyle = strokeColor + '22';
+      ctx.beginPath();
+      ctx.rect(-20, -7, 40, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-17, -4); ctx.lineTo(17, -4);
+      ctx.moveTo(-17, 4); ctx.lineTo(17, 4);
+      ctx.stroke();
+      break;
+
+    case 'VIA': {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-14, 0);
+      ctx.moveTo(14, 0); ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillStyle = strokeColor + '2a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0b0e14';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      const viaCount = Math.max(1, Math.round(Number(comp.props?.count) || 1));
+      if (viaCount > 1) {
+        ctx.font = 'bold 8px "JetBrains Mono", monospace';
+        ctx.fillStyle = strokeColor;
+        ctx.fillText(`×${viaCount}`, 15, -10);
+      }
+      break;
+    }
 
     case 'XFMR':
       ctx.beginPath();
@@ -451,6 +491,14 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     const pr = comp.props || {};
     if (['R', 'C'].includes(comp.type)) valLabel = pr.value;
     else if (comp.type === 'L') valLabel = `${String(pr.value || '').replace(/H$/i, '')}H (${pr.model})`;
+    else if (comp.type === 'TRACE') {
+      const eTr = computePcbTraceElectricals(pr, getAmbientTempC());
+      valLabel = `${eTr.lengthMm}×${eTr.widthMm}mm (${formatSI(eTr.lH, 'H', 1)}, ${formatSI(eTr.rTemp, 'Ω', 1)})`;
+    } else if (comp.type === 'VIA') {
+      const eVia = computePcbViaElectricals(pr, getAmbientTempC());
+      const nPrefix = eVia.count > 1 ? `×${eVia.count} ` : '';
+      valLabel = `${nPrefix}Ø${eVia.drillMm}mm (${formatSI(eVia.lH, 'H', 1)})`;
+    }
     else if (comp.type === 'XFMR') valLabel = `${pr.model} (K=${pr.k})`;
     else if (comp.type === 'V' || comp.type === 'V1P') valLabel = pr.wave === 'SIN' ? `${pr.sinAmp}V~` : pr.wave === 'PULSE' ? `PUL ${pr.pulseV2}V` : `${String(pr.dc || '').replace(/V$/i, '')}V`;
     else if (comp.type === 'ELOAD') {
@@ -474,7 +522,9 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     if (valLabel) {
       ctx.font = '400 10px "JetBrains Mono", monospace';
       ctx.fillStyle = '#94a3b8';
-      ctx.fillText(valLabel, lx, ly + 13);
+      const valX = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.x - 36 : lx;
+      const valY = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.y + 22 : ly + 13;
+      ctx.fillText(valLabel, valX, valY);
     }
     ctx.restore();
   }

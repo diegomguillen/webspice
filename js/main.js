@@ -4,7 +4,7 @@
 
 import { formatSI, parseSpiceValue, showToast, triggerDownload, pointKey, isPointOnSegment, SCHEMATIC_SHORTCUTS, createShortcutMatcher } from './utils.js';
 import { APP, PROBE_COLORS, getAmbientTempC, saveHistory } from './state.js';
-import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins } from './components.js';
+import { COMPONENT_DEFS, DEFAULT_SPICE_LIBRARY, DEFAULT_RTH_JA, PACKAGE_THERMAL_PRESETS, getComponentWorldPins, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
 import { parseSpiceLibraryText, applyModelToComponent, parseNetlistTextToCircuit } from './spice-parser.js';
 import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
 import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic, computeRubberBandWires, computeDragWireUpdate } from './topology.js';
@@ -236,10 +236,11 @@ function renderParsedModelsCatalog() {
   const q = (APP.libSearchQuery || '').trim().toLowerCase();
   const subList = Object.values(APP.spiceSubckts).filter(s => {
     if (filterType === 'SUBCKT') {
-      if (!s.isOthers) return false;
-    } else if (filterType && !(subCompat.includes(filterType) && (!s.compatType || s.compatType === filterType))) {
+      if (!s.isOthers && s.compatType !== 'SUBCKT') return false;
+    } else if (filterType && !(subCompat.includes(filterType) && s.compatType === filterType)) {
       return false;
     }
+    if (!q && s.isHelperSubckt) return false;
     if (!q) return true;
     return s.name.toLowerCase().includes(q) || (s.compatType || '').toLowerCase().includes(q) || s.pins.join(' ').toLowerCase().includes(q);
   });
@@ -303,7 +304,7 @@ function renderParsedModelsCatalog() {
       <div class="flex items-center justify-between gap-1">
         <span class="font-bold text-purple-300 truncate">${escapeHtml(s.name)}</span>
         <div class="flex items-center gap-1 shrink-0">
-          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 border border-purple-500/40">${s.isOthers ? 'Others' : '.SUBCKT ' + (s.compatType || s.pins.length + 'P')}</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 border border-purple-500/40">${s.isHelperSubckt ? 'Auxiliar' : (s.isOthers ? 'Others' : (s.compatType === 'SUBCKT' ? `IC ${s.pins.length}P` : '.SUBCKT ' + (s.compatType || s.pins.length + 'P')))}</span>
           <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
         </div>
       </div>
@@ -314,7 +315,7 @@ function renderParsedModelsCatalog() {
       e.stopPropagation();
       deleteLibraryEntry(s.name, true);
     });
-    card.addEventListener('click', () => onSelectCatalogItem(s.name, s.isOthers ? 'SUBCKT' : (s.compatType || APP.placeType)));
+    card.addEventListener('click', () => onSelectCatalogItem(s.name, s.isOthers ? 'SUBCKT' : (s.compatType || 'SUBCKT')));
     container.appendChild(card);
   });
 
@@ -491,18 +492,18 @@ function buildComponentPalette() {
     list.appendChild(btn);
   });
 
-  const othersList = Object.values(APP.spiceSubckts).filter(s => s.isOthers);
+  const othersList = Object.values(APP.spiceSubckts).filter(s => (s.isOthers || s.compatType === 'SUBCKT') && !s.isHelperSubckt);
   if (othersList.length > 0) {
     const hdr = document.createElement('div');
     hdr.className = 'pt-2 pb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-purple-400 border-t border-lab-border mt-2 hidden sm:block';
-    hdr.textContent = 'Others';
+    hdr.textContent = 'Subcircuitos / ICs';
     list.appendChild(hdr);
 
     othersList.forEach(s => {
       const btn = document.createElement('button');
       btn.dataset.comp = 'SUBCKT';
       btn.dataset.subckt = s.name;
-      btn.title = `${s.name} (Others · ${s.pins.length} pines)`;
+      btn.title = `${s.name} (.SUBCKT · ${s.pins.length} pines)`;
       btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
       btn.innerHTML = `
         <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:#a855f7; border-color:#a855f755; background:#a855f715">
@@ -510,7 +511,7 @@ function buildComponentPalette() {
         </span>
         <div class="hidden sm:block overflow-hidden">
           <div class="text-xs font-medium truncate text-purple-200">${s.name}</div>
-          <div class="text-[10px] text-slate-500">Others (${s.pins.length}P)</div>
+          <div class="text-[10px] text-slate-500">.SUBCKT (${s.pins.length}P)</div>
         </div>
       `;
       btn.addEventListener('click', () => {
@@ -1053,7 +1054,10 @@ function renderPropertyInspector() {
   }
 
   const addModelSelector = (filterTypes) => {
-    const matchingSubs = Object.values(APP.spiceSubckts).filter(s => !s.compatType || filterTypes.includes(s.compatType));
+    const matchingSubs = Object.values(APP.spiceSubckts).filter(s => {
+      if (filterTypes.includes('SUBCKT')) return s.compatType === 'SUBCKT' || s.isOthers;
+      return filterTypes.includes(s.compatType);
+    });
     const matchingModels = Object.values(APP.spiceModels).filter(m => filterTypes.includes(m.type));
     const options = [
       ...matchingSubs.map(s => ({ val: s.name, label: `${s.name} (.SUBCKT ${s.compatType || s.pins.length + 'P'})` })),
@@ -1359,9 +1363,115 @@ function renderPropertyInspector() {
     addField('Exponente Curva Tiempo-Corriente p', 'pExp');
     addField('Derating Térmico a 85°C (fracción IH)', 'derate85');
     addField('Temp. Disparo Polímero T_trip (°C)', 'tTrip');
+  } else if (comp.type === 'TRACE') {
+    addField('Longitud Pista L (mm)', 'lengthMm');
+    addField('Ancho Pista W (mm)', 'widthMm');
+    addField('Espesor Cobre (µm)', 'copperUm');
+    const cuPresets = document.createElement('div');
+    cuPresets.className = 'flex items-center gap-1.5';
+    cuPresets.innerHTML = `<span class="text-[10px] text-slate-400 mr-1">Cobre:</span>`;
+    [
+      { label: '0.5 oz (17.5µm)', val: '17.5' },
+      { label: '1 oz (35µm)', val: '35' },
+      { label: '2 oz (70µm)', val: '70' }
+    ].forEach(preset => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = String(comp.props.copperUm || '35') === preset.val;
+      btn.className = `px-1.5 py-0.5 rounded text-[10px] font-mono border transition ${active ? 'bg-amber-500/20 border-amber-400/60 text-amber-200' : 'bg-lab-panel border-lab-border text-slate-400 hover:text-white'}`;
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        saveHistory();
+        comp.props.copperUm = preset.val;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      });
+      cuPresets.appendChild(btn);
+    });
+    fieldsBox.appendChild(cuPresets);
+    addField('Altura Plano Ref. h (mm, 0=aire)', 'planeHeightMm');
+
+    const tAmb = getAmbientTempC();
+    const e = computePcbTraceElectricals(comp.props, tAmb);
+    const infoBox = document.createElement('div');
+    infoBox.className = 'rounded-lg p-2.5 bg-[#070a10] border border-amber-500/30 space-y-1 text-[11px] font-mono';
+    infoBox.innerHTML = `
+      <div class="text-[10px] uppercase tracking-wider font-sans font-semibold text-amber-300 mb-1">Parámetros Eléctricos Calculados (R(T)+L)</div>
+      <div class="flex justify-between"><span class="text-slate-400">R @ ${tAmb.toFixed(0)}°C:</span><span class="text-emerald-300 font-semibold">${formatSI(e.rTemp, 'Ω', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">R @ 20°C:</span><span class="text-slate-300">${formatSI(e.r20, 'Ω', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">Inductancia L:</span><span class="text-cyan-300 font-semibold">${formatSI(e.lH, 'H', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">Frec. Codo f_c:</span><span class="text-slate-300">${formatSI(e.fcHz, 'Hz', 2)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">|Z| @ 100 MHz:</span><span class="text-purple-300">${formatSI(e.z100MHz, 'Ω', 2)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">Microstrip Z₀:</span><span class="text-slate-300">${e.z0Ohm ? `${e.z0Ohm.toFixed(1)} Ω` : '— (sin plano h)'}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">I_máx (ΔT=10°C):</span><span class="text-amber-200">${e.iMax10C.toFixed(2)} A</span></div>
+    `;
+    fieldsBox.appendChild(infoBox);
+  } else if (comp.type === 'VIA') {
+    addField('Diámetro Taladro D (mm)', 'drillMm');
+    addField('Espesor PCB H (mm)', 'pcbThicknessMm');
+    addField('Espesor Metalizado (µm)', 'platingUm');
+    addField('Nº Vías en Paralelo', 'count');
+
+    const tAmb = getAmbientTempC();
+    const e = computePcbViaElectricals(comp.props, tAmb);
+    const infoBox = document.createElement('div');
+    infoBox.className = 'rounded-lg p-2.5 bg-[#070a10] border border-orange-500/30 space-y-1 text-[11px] font-mono';
+    infoBox.innerHTML = `
+      <div class="text-[10px] uppercase tracking-wider font-sans font-semibold text-orange-300 mb-1">Parámetros Eléctricos Vía (×${e.count})</div>
+      <div class="flex justify-between"><span class="text-slate-400">R @ ${tAmb.toFixed(0)}°C:</span><span class="text-emerald-300 font-semibold">${formatSI(e.rTemp, 'Ω', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">R @ 20°C:</span><span class="text-slate-300">${formatSI(e.r20, 'Ω', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">Inductancia L_eq:</span><span class="text-cyan-300 font-semibold">${formatSI(e.lH, 'H', 3)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">Frec. Codo f_c:</span><span class="text-slate-300">${formatSI(e.fcHz, 'Hz', 2)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">|Z| @ 100 MHz:</span><span class="text-purple-300">${formatSI(e.z100MHz, 'Ω', 2)}</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">I_máx total (ΔT=10°C):</span><span class="text-amber-200">${e.iMax10C.toFixed(2)} A</span></div>
+    `;
+    fieldsBox.appendChild(infoBox);
   } else if (comp.type === 'SUBCKT') {
-    const subOptions = Object.values(APP.spiceSubckts).map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
+    const subOptions = Object.values(APP.spiceSubckts)
+      .filter(s => !s.isHelperSubckt || s.name === comp.props.model)
+      .map(s => ({ val: s.name, label: `${s.name} (${s.pins.length} pines)` }));
     if (subOptions.length > 0) addField('Subcircuito (.SUBCKT)', 'model', 'select', subOptions);
+    const activeSub = APP.spiceSubckts[comp.props.model];
+    if (activeSub) {
+      const pinPairs = activeSub.pins.map((pName, idx) => {
+        const info = activeSub.pinInfo?.[idx];
+        const roleTag = info?.role && info.role.toUpperCase() !== pName.toUpperCase() ? `→${info.role}` : '';
+        const nodeTag = pins[idx] ? (APP.nodeMap[pointKey(pins[idx].x, pins[idx].y)] || '0') : '0';
+        return `${pName}${roleTag} (${nodeTag})`;
+      }).join(' · ');
+      const pinBox = document.createElement('div');
+      pinBox.className = 'rounded px-2 py-1 text-[10px] font-mono border bg-[#070a10] border-purple-500/40 text-purple-200';
+      pinBox.textContent = `Pines .SUBCKT: ${pinPairs}`;
+      fieldsBox.appendChild(pinBox);
+
+      const paramEntries = Object.entries({ ...(activeSub.params || {}), ...(comp.props.subcktParams || {}) });
+      if (paramEntries.length > 0) {
+        const pHdr = document.createElement('div');
+        pHdr.className = 'pt-1 text-[10px] uppercase tracking-wider font-semibold text-purple-300';
+        pHdr.textContent = 'Parámetros .SUBCKT (PARAMS:)';
+        fieldsBox.appendChild(pHdr);
+        paramEntries.forEach(([pKey, pVal]) => {
+          const pw = document.createElement('div');
+          pw.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">${pKey}</label>`;
+          const pInp = document.createElement('input');
+          pInp.type = 'text';
+          pInp.value = pVal;
+          pInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-purple-400 focus:outline-none';
+          pInp.addEventListener('change', () => {
+            saveHistory();
+            if (!comp.props.subcktParams) comp.props.subcktParams = { ...(activeSub.params || {}) };
+            comp.props.subcktParams[pKey] = pInp.value.trim() || String(activeSub.params?.[pKey] ?? '0');
+            updateTopologyAndNetlist();
+            renderSchematic();
+            if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+          });
+          pw.appendChild(pInp);
+          fieldsBox.appendChild(pw);
+        });
+      }
+    }
   }
 
   const nonThermal = ['GND', 'PORT', 'V', 'VAC', 'VPULSE', 'V1P', 'I'];
@@ -1509,8 +1619,8 @@ function loadPreset(presetKey) {
   APP.components = JSON.parse(JSON.stringify(preset.components));
   APP.wires = JSON.parse(JSON.stringify(preset.wires));
   APP.probes = JSON.parse(JSON.stringify(preset.probes));
-  APP.notes = [];
-  APP.scopeNotes = [];
+  APP.notes = Array.isArray(preset.notes) ? JSON.parse(JSON.stringify(preset.notes)) : [];
+  APP.scopeNotes = Array.isArray(preset.scopeNotes) ? JSON.parse(JSON.stringify(preset.scopeNotes)) : [];
   APP.selectedId = null;
   APP.selectedType = null;
   APP.scope.hoverFrac = null;
@@ -1521,6 +1631,8 @@ function loadPreset(presetKey) {
 
   if (preset.tranStop) document.getElementById('tranStop').value = preset.tranStop;
   if (preset.tranStep) document.getElementById('tranStep').value = preset.tranStep;
+  const tranMethodEl = document.getElementById('tranMethod');
+  if (tranMethodEl) tranMethodEl.value = preset.tranMethod || 'TRAP';
   if (preset.acStart) document.getElementById('acStart').value = preset.acStart;
   if (preset.acStop) document.getElementById('acStop').value = preset.acStop;
   if (preset.dcSource) document.getElementById('dcSource').value = preset.dcSource;
@@ -2413,8 +2525,8 @@ document.getElementById('btnClear').addEventListener('click', () => {
   APP.components = [];
   APP.wires = [];
   APP.probes = [];
-  APP.notes = [];
-  APP.scopeNotes = [];
+  APP.notes = Array.isArray(preset.notes) ? JSON.parse(JSON.stringify(preset.notes)) : [];
+  APP.scopeNotes = Array.isArray(preset.scopeNotes) ? JSON.parse(JSON.stringify(preset.scopeNotes)) : [];
   APP.simResult = null;
   APP.lastOpVoltages = {};
   APP.scope.hoverFrac = null;
@@ -2942,6 +3054,13 @@ function mergeNewFactoryModels(savedLibText) {
     }
     known.add(mName);
   }
+  for (const [sName, sObj] of Object.entries(factoryParsed.subckts)) {
+    const kKey = `SUBCKT:${sName}`;
+    if (!savedParsed.subckts[sName] && !known.has(kKey)) {
+      toAppend.push(sObj.raw);
+    }
+    known.add(kKey);
+  }
   try {
     localStorage.setItem(KNOWN_FACTORY_MODELS_KEY, JSON.stringify(Array.from(known)));
   } catch {}
@@ -2962,7 +3081,10 @@ function bootWebSpiceApp() {
       shouldPersist = merged.addedCount > 0;
     } else {
       const factoryParsed = parseSpiceLibraryText(DEFAULT_SPICE_LIBRARY);
-      localStorage.setItem(KNOWN_FACTORY_MODELS_KEY, JSON.stringify(Object.keys(factoryParsed.models)));
+      localStorage.setItem(KNOWN_FACTORY_MODELS_KEY, JSON.stringify([
+        ...Object.keys(factoryParsed.models),
+        ...Object.keys(factoryParsed.subckts).map(s => `SUBCKT:${s}`)
+      ]));
     }
   } catch {}
   loadAndApplyLibraryText(initialLib, false);

@@ -2,7 +2,7 @@
 // CODIFICACIÓN Y DECODIFICACIÓN DE ENLACES COMPARTIDOS (ALTIUM / GITHUB PAGES)
 // ============================================================================
 
-import { parseSpiceLibraryText } from './spice-parser.js';
+import { parseSpiceLibraryText, collectSubcktDependencies } from './spice-parser.js';
 
 function bytesToBase64Url(bytes) {
   let bin = '';
@@ -125,6 +125,8 @@ export function extractUsedCustomLibraryText(components, spiceModels, spiceSubck
   for (const c of components || []) {
     if (c.props?.model) usedNames.add(c.props.model);
   }
+  const expandedSubNames = collectSubcktDependencies(Array.from(usedNames), spiceSubckts);
+  for (const sName of expandedSubNames) usedNames.add(sName);
   const blocks = [];
   for (const name of usedNames) {
     const sub = spiceSubckts?.[name];

@@ -6,6 +6,56 @@ import { parseSpiceValue } from './utils.js';
 import { APP } from './state.js';
 import { buildThermalPassiveElement } from './components.js';
 
+function findEntryCI(map, key) {
+  if (!map || !key) return null;
+  if (Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+  const target = String(key).toLowerCase();
+  for (const k of Object.keys(map)) {
+    if (k.toLowerCase() === target) return map[k];
+  }
+  return null;
+}
+
+function extractAsciiPinHeaderHints(comments = [], pins = []) {
+  const hints = {};
+  if (!Array.isArray(comments) || comments.length < 2 || !Array.isArray(pins) || pins.length === 0) return hints;
+
+  // Busca líneas finales tipo "*   |  |  |" justo encima de .SUBCKT
+  let pipeLineIdx = -1;
+  for (let i = comments.length - 1; i >= Math.max(0, comments.length - 8); i--) {
+    if (/^\*\s*\|(?:\s*\|)+\s*$/.test(comments[i])) {
+      pipeLineIdx = i;
+      break;
+    }
+  }
+  if (pipeLineIdx <= 0) return hints;
+
+  const cols = [];
+  for (let c = 0; c < comments[pipeLineIdx].length; c++) {
+    if (comments[pipeLineIdx][c] === '|') cols.push(c);
+  }
+  if (cols.length !== pins.length) return hints;
+
+  cols.forEach((col, pIdx) => {
+    for (let li = pipeLineIdx - 1; li >= Math.max(0, pipeLineIdx - 6); li--) {
+      const line = comments[li];
+      const ch = line[col] || ' ';
+      if (ch === '|' || ch === ' ') continue;
+      // Extrae palabra completa alrededor de la columna
+      let start = col;
+      while (start > 0 && !/[\s*]/.test(line[start - 1])) start--;
+      let end = col;
+      while (end < line.length && !/[\s*]/.test(line[end])) end++;
+      const word = line.slice(start, end).trim();
+      if (word) {
+        hints[pins[pIdx]] = word;
+        break;
+      }
+    }
+  });
+  return hints;
+}
+
 export function analyzeSubcktPins(sub, globalModels = {}) {
   const EXPECTED_BY_TYPE = {
     NPN: ['C', 'B', 'E'],
@@ -32,6 +82,11 @@ export function analyzeSubcktPins(sub, globalModels = {}) {
     if (['S', 'SRC', 'SOURCE', 'FUENTE'].includes(t) || /_S$/.test(t)) return 'S';
     if (['A', 'ANODE', 'ANODO', '+'].includes(t) || /_A$/.test(t)) return 'A';
     if (['K', 'CAT', 'CATHODE', 'CATODO', '-'].includes(t) || /_K$/.test(t)) return 'K';
+    if (['REF', 'REFERENCE', 'VREF'].includes(t)) return 'REF';
+    if (['FB', 'FDBK', 'FEEDBACK', 'ADJ'].includes(t)) return 'FB';
+    if (['OUT', 'VOUT'].includes(t)) return 'OUT';
+    if (['IN', 'VIN'].includes(t)) return 'IN';
+    if (t === 'GND') return 'GND';
     return null;
   };
 
@@ -55,17 +110,24 @@ export function analyzeSubcktPins(sub, globalModels = {}) {
     } else if (kind === 'D' && toks.length >= 4) {
       assignRole(toks[1], 'A');
       assignRole(toks[2], 'K');
-    } else if ((kind === 'R' || kind === 'L') && toks.length >= 4) {
+    } else if ((kind === 'R' || kind === 'L' || kind === 'V') && toks.length >= 4) {
       seriesPairs.push([toks[1], toks[2]]);
     }
   }
 
-  for (const [n1, n2] of seriesPairs) {
-    if (pins.includes(n1) && !nodeRoles[n1] && nodeRoles[n2]) nodeRoles[n1] = nodeRoles[n2];
-    if (pins.includes(n2) && !nodeRoles[n2] && nodeRoles[n1]) nodeRoles[n2] = nodeRoles[n1];
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [n1, n2] of seriesPairs) {
+      if (!nodeRoles[n1] && nodeRoles[n2]) nodeRoles[n1] = nodeRoles[n2];
+      if (!nodeRoles[n2] && nodeRoles[n1]) nodeRoles[n2] = nodeRoles[n1];
+    }
   }
 
+  const asciiHints = extractAsciiPinHeaderHints(sub.comments, pins);
   const commentHints = {};
+  for (const [pinKey, rawHint] of Object.entries(asciiHints)) {
+    const r = normalizeRole(rawHint);
+    commentHints[pinKey] = r || rawHint.slice(0, 6);
+  }
   for (const cLine of (sub.comments || [])) {
     const arrowMatches = cLine.matchAll(/(?:node|pin)?\s*([^\s:=->]+)\s*(?:->|=>|=|:)\s*([^\s,;]+)/gi);
     for (const m of arrowMatches) {
@@ -75,13 +137,15 @@ export function analyzeSubcktPins(sub, globalModels = {}) {
   }
 
   const pinInfo = pins.map((pin, idx) => {
-    const role = normalizeRole(pin) || nodeRoles[pin] || commentHints[pin] || null;
+    const role = normalizeRole(pin) || commentHints[pin] || nodeRoles[pin] || null;
     return {
       pin,
       role,
       expected: expected?.[idx] || null
     };
   });
+
+  const pinDisplayLabels = pinInfo.map(p => p.role || p.pin);
 
   const pinSummary = pinInfo.map((p, idx) => {
     if (p.role && p.role.toUpperCase() !== p.pin.toUpperCase()) return `${p.pin}→${p.role}`;
@@ -109,7 +173,201 @@ export function analyzeSubcktPins(sub, globalModels = {}) {
     }
   }
 
-  return { pinInfo, expectedOrder: expected, pinSummary, pinStatus, pinWarning };
+  return { pinInfo, pinDisplayLabels, expectedOrder: expected, pinSummary, pinStatus, pinWarning };
+}
+
+export function parseSubcktCallTokens(tokens = []) {
+  const clean = [];
+  const params = {};
+  let inParams = false;
+  let i = 1;
+  while (i < tokens.length) {
+    const tk = tokens[i];
+    if (/^PARAMS\s*:?$/i.test(tk)) {
+      inParams = true;
+      i++;
+      continue;
+    }
+    if (/^PARAMS:/i.test(tk)) {
+      inParams = true;
+      const after = tk.slice(7).trim();
+      if (after && after.includes('=')) {
+        const eq = after.indexOf('=');
+        params[after.slice(0, eq).trim().toUpperCase()] = after.slice(eq + 1).trim();
+      }
+      i++;
+      continue;
+    }
+    if (tk.includes('=')) {
+      inParams = true;
+      const eq = tk.indexOf('=');
+      if (eq > 0) params[tk.slice(0, eq).trim().toUpperCase()] = tk.slice(eq + 1).trim();
+      i++;
+      continue;
+    }
+    if (inParams) {
+      if (i + 2 < tokens.length && tokens[i + 1] === '=') {
+        params[tk.toUpperCase()] = tokens[i + 2];
+        i += 3;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    clean.push(tk);
+    i++;
+  }
+  const subName = clean.length >= 1 ? clean[clean.length - 1] : '';
+  const pinTokens = clean.length >= 2 ? clean.slice(0, -1) : [];
+  return { pinTokens, subName, params };
+}
+
+function parseSubcktHeaderParams(headerTail) {
+  const normalized = String(headerTail || '').replace(/\s*=\s*/g, '=').trim();
+  const paramsSplit = normalized.split(/\bPARAMS\s*:\s*/i);
+  const pinRawToks = (paramsSplit[0] || '').trim().split(/\s+/).filter(Boolean);
+  const pins = [];
+  const params = {};
+  for (const tk of pinRawToks) {
+    if (tk.includes('=')) {
+      const eq = tk.indexOf('=');
+      if (eq > 0) params[tk.slice(0, eq).trim().toUpperCase()] = tk.slice(eq + 1).trim();
+    } else {
+      pins.push(tk);
+    }
+  }
+  if (paramsSplit.length > 1) {
+    const pToks = paramsSplit.slice(1).join(' ').trim().split(/[\s,]+/).filter(Boolean);
+    for (const tk of pToks) {
+      const eq = tk.indexOf('=');
+      if (eq > 0) params[tk.slice(0, eq).trim().toUpperCase()] = tk.slice(eq + 1).trim();
+    }
+  }
+  return { pins, params };
+}
+
+function evalScalarBraceFormula(exprStr, paramScope = {}) {
+  const src = String(exprStr || '').trim();
+  if (!src || /\b[VI]\s*\(/i.test(src)) return null;
+
+  const scopeUpper = {};
+  for (const [k, v] of Object.entries(paramScope || {})) {
+    const num = typeof v === 'number' ? v : parseSpiceValue(v);
+    if (Number.isFinite(num)) scopeUpper[k.toUpperCase()] = num;
+  }
+
+  let i = 0;
+  const tokens = [];
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if ('+-*/^()'.includes(ch)) {
+      tokens.push({ type: 'op', value: ch });
+      i++;
+      continue;
+    }
+    const rest = src.slice(i);
+    if (/\d/.test(ch) || (ch === '.' && /\d/.test(src[i + 1] || ''))) {
+      const numM = rest.match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[Mm][Ee][Gg]|[fpnuµmkMGtT])?(?![A-Za-z0-9_(])/);
+      if (numM) {
+        tokens.push({ type: 'num', value: parseSpiceValue(numM[0]) });
+        i += numM[0].length;
+        continue;
+      }
+    }
+    const idM = rest.match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (idM) {
+      tokens.push({ type: 'ident', value: idM[0] });
+      i += idM[0].length;
+      continue;
+    }
+    return null;
+  }
+
+  let idx = 0;
+  const peek = () => tokens[idx] || null;
+  const consume = () => tokens[idx++];
+
+  const parseExpr = () => {
+    let val = parseTerm();
+    while (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const rhs = parseTerm();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  };
+  const parseTerm = () => {
+    let val = parseUnary();
+    while (peek()?.type === 'op' && (peek().value === '*' || peek().value === '/')) {
+      const op = consume().value;
+      const rhs = parseUnary();
+      if (op === '/' && rhs === 0) return NaN;
+      val = op === '*' ? val * rhs : val / rhs;
+    }
+    return val;
+  };
+  const parseUnary = () => {
+    if (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const v = parseUnary();
+      return op === '-' ? -v : v;
+    }
+    return parsePower();
+  };
+  const parsePower = () => {
+    let base = parsePrimary();
+    if (peek()?.type === 'op' && peek().value === '^') {
+      consume();
+      const exp = parseUnary();
+      base = Math.pow(base, exp);
+    }
+    return base;
+  };
+  const parsePrimary = () => {
+    const t = peek();
+    if (!t) throw new Error('EOF');
+    if (t.type === 'num') { consume(); return t.value; }
+    if (t.type === 'ident') {
+      consume();
+      const up = t.value.toUpperCase();
+      if (peek()?.type === 'op' && peek().value === '(') {
+        consume();
+        const arg = parseExpr();
+        if (peek()?.value !== ')') throw new Error('Paren');
+        consume();
+        const fnMap = { ABS: Math.abs, SQRT: Math.sqrt, EXP: Math.exp, LOG: Math.log, SIN: Math.sin, COS: Math.cos };
+        if (fnMap[up]) return fnMap[up](arg);
+        throw new Error('Fn');
+      }
+      if (up === 'PI') return Math.PI;
+      if (scopeUpper[up] !== undefined) return scopeUpper[up];
+      throw new Error('Unknown param');
+    }
+    if (t.type === 'op' && t.value === '(') {
+      consume();
+      const v = parseExpr();
+      if (peek()?.value !== ')') throw new Error('Paren');
+      consume();
+      return v;
+    }
+    throw new Error('Token');
+  };
+
+  try {
+    const out = parseExpr();
+    if (idx !== tokens.length || !Number.isFinite(out)) return null;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function evalBraceExpressions(lineStr, paramScope = {}) {
+  return String(lineStr || '').replace(/\{\s*([^}]+)\s*\}/g, (match, inner) => {
+    const val = evalScalarBraceFormula(inner, paramScope);
+    return val !== null ? String(val) : match;
+  });
 }
 
 export function parseSpiceLibraryText(text) {
@@ -173,9 +431,11 @@ export function parseSpiceLibraryText(text) {
     }
     const subStart = line.match(/^\.SUBCKT\s+([^\s]+)\s+(.+)$/i);
     if (subStart) {
+      const { pins, params } = parseSubcktHeaderParams(subStart[2]);
       currentSub = {
         name: subStart[1].trim(),
-        pins: subStart[2].trim().split(/\s+/),
+        pins,
+        params,
         lines: [],
         models: {},
         comments: [...recentComments],
@@ -190,24 +450,25 @@ export function parseSpiceLibraryText(text) {
       currentSub.rawLines.push(line);
       if (/^\.ENDS\b/i.test(line)) {
         let compatType = null;
+        const pCount = currentSub.pins.length;
         for (const sl of currentSub.lines) {
           const kind = sl[0].toUpperCase();
-          if (kind === 'Q') {
+          if (kind === 'Q' && pCount === 3) {
             const toks = sl.split(/\s+/);
-            const mObj = currentSub.models[toks[4]] || models[toks[4]];
+            const mObj = findEntryCI(currentSub.models, toks[4]) || findEntryCI(models, toks[4]);
             compatType = mObj?.type === 'PNP' ? 'PNP' : 'NPN';
             break;
-          } else if (kind === 'M') {
+          } else if (kind === 'M' && (pCount === 3 || pCount === 4)) {
             const toks = sl.split(/\s+/);
-            const mObj = currentSub.models[toks[5]] || models[toks[5]];
+            const mObj = findEntryCI(currentSub.models, toks[5]) || findEntryCI(models, toks[5]);
             compatType = mObj?.type === 'PMOS' ? 'PMOS' : 'NMOS';
             break;
-          } else if (kind === 'D') {
+          } else if (kind === 'D' && pCount === 2) {
             compatType = 'D';
             break;
           }
         }
-        currentSub.compatType = compatType;
+        currentSub.compatType = compatType || 'SUBCKT';
         Object.assign(currentSub, analyzeSubcktPins(currentSub, models));
         currentSub.raw = currentSub.rawLines.join('\n');
         subckts[currentSub.name] = currentSub;
@@ -229,7 +490,46 @@ export function parseSpiceLibraryText(text) {
       recentComments = [];
     }
   }
+
+  // Marca subcircuitos auxiliares que solo se invocan dentro de otro .SUBCKT (p.ej. DC_1mV_1A_1V_1nA en TLV431)
+  const nestedRefs = new Set();
+  for (const s of Object.values(subckts)) {
+    for (const sl of s.lines) {
+      if (sl[0]?.toUpperCase() === 'X') {
+        const toks = sl.trim().split(/\s+/);
+        const { subName } = parseSubcktCallTokens(toks);
+        if (subName) nestedRefs.add(subName.toLowerCase());
+      }
+    }
+  }
+  for (const s of Object.values(subckts)) {
+    s.isHelperSubckt = !s.isOthers && nestedRefs.has(s.name.toLowerCase());
+  }
+
   return { models, subckts };
+}
+
+/**
+ * Recopila recursivamente un conjunto de subcircuitos junto con todas sus dependencias X anidadas.
+ */
+export function collectSubcktDependencies(initialNames = [], allSubckts = {}) {
+  const ordered = [];
+  const visited = new Set();
+  const visit = (rawName) => {
+    const sub = findEntryCI(allSubckts, rawName);
+    if (!sub || visited.has(sub.name)) return;
+    visited.add(sub.name);
+    for (const sl of (sub.lines || [])) {
+      if (sl[0]?.toUpperCase() === 'X') {
+        const toks = sl.trim().split(/\s+/);
+        const { subName } = parseSubcktCallTokens(toks);
+        if (subName) visit(subName);
+      }
+    }
+    ordered.push(sub.name);
+  };
+  for (const n of initialNames) visit(n);
+  return ordered;
 }
 
 export function applyModelToComponent(comp, modelName) {
@@ -237,6 +537,10 @@ export function applyModelToComponent(comp, modelName) {
   if (sub) {
     comp.props.model = modelName;
     comp.props.isSubckt = true;
+    if (comp.type === 'SUBCKT') {
+      comp.props.pins = [...sub.pins];
+      comp.props.subcktParams = { ...(sub.params || {}) };
+    }
     const innerMod = Object.values(sub.models)[0];
     if (innerMod) {
       const p = innerMod.params;
@@ -447,11 +751,23 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
     const name = tokens[0];
     const kind = name[0].toUpperCase();
     if (kind === 'X' && tokens.length >= 3) {
+      const { pinTokens } = parseSubcktCallTokens(tokens);
       parsedItems.push({ kind, name, tokens, raw: line });
-      for (let i = 1; i < tokens.length - 1; i++) regNode(tokens[i]);
-    } else if ((kind === 'E' || kind === 'G' || kind === 'S') && tokens.length >= 6) {
+      for (const pn of pinTokens) regNode(pn);
+    } else if ((kind === 'E' || kind === 'G' || kind === 'S') && tokens.length >= 5) {
       parsedItems.push({ kind, name, tokens, raw: line });
-      for (let i = 1; i <= 4; i++) regNode(tokens[i]);
+      regNode(tokens[1]);
+      regNode(tokens[2]);
+      if (kind === 'S' || !/^(POLY|TABLE|VALUE)/i.test(tokens[3])) {
+        if (tokens[3]) regNode(tokens[3]);
+        if (tokens[4]) regNode(tokens[4]);
+      }
+      const polyM = line.match(/\bPOLY\s*\(\s*(\d+)\s*\)\s+(.+)$/i);
+      if (polyM) {
+        const dim = Math.max(1, parseInt(polyM[1], 10) || 1);
+        const pToks = polyM[2].replace(/[(),]+/g, ' ').trim().split(/\s+/);
+        for (let pi = 0; pi < Math.min(2 * dim, pToks.length); pi++) regNode(pToks[pi]);
+      }
       const vRefs = line.matchAll(/V\s*\(\s*([^\s,)]+)(?:\s*,\s*([^\s)]+))?\s*\)/gi);
       for (const vr of vRefs) {
         regNode(vr[1]);
@@ -499,6 +815,45 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
   const rawCouplings = [];
   let branchCount = 0;
 
+  const { pushPrimitive, expandSubckt } = createPrimitiveExpander({
+    ensureNode,
+    elements,
+    rawCouplings,
+    nextBranch: () => branchCount++,
+    allModels,
+    allSubckts
+  });
+
+  for (const item of parsedItems) {
+    if (item.kind === 'X') {
+      const { pinTokens, subName, params: instParams } = parseSubcktCallTokens(item.tokens);
+      const sub = findEntryCI(allSubckts, subName);
+      if (!sub) continue;
+      const extPinNodes = pinTokens.map(ensureNode);
+      expandSubckt(item.name, extPinNodes, sub, 0, instParams);
+    } else {
+      pushPrimitive(item.kind, item.name, item.tokens, item.raw, ensureNode, allModels);
+    }
+  }
+
+  const couplings = rawCouplings.map(c => {
+    const el1 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l1.toLowerCase());
+    const el2 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l2.toLowerCase());
+    if (!el1 || !el2) return null;
+    return { el1, el2, k: c.k, m: c.k * Math.sqrt(el1.val * el2.val) };
+  }).filter(Boolean);
+
+  if (simDirective && stepParam) simDirective.stepParam = stepParam;
+  if (simDirective && tempList) simDirective.tempList = tempList;
+
+  return { circuit: { nodeNames, nodeIdx, elements, couplings, numNodes: nodeNames.length, numBranches: branchCount, icMap, uic: Boolean(simDirective?.uic) }, simDirective };
+}
+
+/**
+ * Crea helpers compartidos para instanciar primitivas SPICE y expandir subcircuitos .SUBCKT
+ * (con soporte de POLY(N), TABLE, RMOD, fuentes V/I internas y llamadas X anidadas).
+ */
+export function createPrimitiveExpander({ ensureNode, elements, rawCouplings = [], nextBranch, allModels = {}, allSubckts = {} }) {
   const compileBehavioralExpr = (exprStr, resolveNode) => {
     const refNodes = new Set();
     let jsExpr = exprStr.trim().replace(/^\{|\}$/g, '');
@@ -518,10 +873,96 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
     return { evalFn, refNodes: Array.from(refNodes) };
   };
 
-  const pushPrimitive = (kind, name, tokens, raw, resolveNode, modMap) => {
+  const compilePolyExpr = (raw, resolveNode) => {
+    const polyM = raw.match(/\bPOLY\s*\(\s*(\d+)\s*\)\s+(.+)$/i);
+    if (!polyM) return null;
+    const dim = Math.max(1, parseInt(polyM[1], 10) || 1);
+    const tail = polyM[2].replace(/[(),]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    if (tail.length < 2 * dim + 1) return null;
+
+    const refNodes = new Set();
+    const pairs = [];
+    for (let i = 0; i < dim; i++) {
+      const idxP = resolveNode(tail[2 * i]);
+      const idxM = resolveNode(tail[2 * i + 1]);
+      if (idxP >= 0) refNodes.add(idxP);
+      if (idxM >= 0) refNodes.add(idxM);
+      pairs.push([idxP, idxM]);
+    }
+    const coeffs = tail.slice(2 * dim).map(parseSpiceValue).filter(v => Number.isFinite(v));
+    if (coeffs.length === 0) return null;
+
+    const exponents = [];
+    const genDeg = (dLeft, degLeft, cur) => {
+      if (dLeft === 1) {
+        exponents.push([...cur, degLeft]);
+        return;
+      }
+      for (let p = degLeft; p >= 0; p--) {
+        genDeg(dLeft - 1, degLeft - p, [...cur, p]);
+      }
+    };
+    for (let deg = 0; exponents.length < coeffs.length; deg++) {
+      genDeg(dim, deg, []);
+    }
+
+    const evalFn = (_v) => {
+      const vars = pairs.map(([p, m]) => (p >= 0 ? _v(p) : 0) - (m >= 0 ? _v(m) : 0));
+      let sum = 0;
+      for (let k = 0; k < coeffs.length; k++) {
+        const c = coeffs[k];
+        if (!c) continue;
+        let term = c;
+        const expRow = exponents[k];
+        for (let j = 0; j < dim; j++) {
+          const e = expRow[j];
+          if (e === 1) term *= vars[j];
+          else if (e > 1) term *= Math.pow(vars[j], e);
+        }
+        sum += term;
+      }
+      return sum;
+    };
+
+    return { evalFn, refNodes: Array.from(refNodes) };
+  };
+
+  const compileTableExpr = (raw, resolveNode) => {
+    const tableM = raw.match(/\bTABLE\s*\{([^}]+)\}\s*=?\s*(.+)$/i);
+    if (!tableM) return null;
+    const exprCompiled = compileBehavioralExpr(tableM[1], resolveNode);
+    const nums = tableM[2].replace(/[(),=]+/g, ' ').trim().split(/\s+/).filter(Boolean).map(parseSpiceValue).filter(v => Number.isFinite(v));
+    const pts = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      pts.push({ x: nums[i], y: nums[i + 1] });
+    }
+    if (pts.length === 0) return null;
+    pts.sort((a, b) => a.x - b.x);
+
+    const evalFn = (_v) => {
+      const xv = exprCompiled.evalFn(_v);
+      if (xv <= pts[0].x) return pts[0].y;
+      const last = pts.length - 1;
+      if (xv >= pts[last].x) return pts[last].y;
+      for (let i = 0; i < last; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (xv >= a.x && xv <= b.x) {
+          const dx = b.x - a.x;
+          if (dx <= 0) return b.y;
+          return a.y + ((xv - a.x) / dx) * (b.y - a.y);
+        }
+      }
+      return pts[last].y;
+    };
+
+    return { evalFn, refNodes: exprCompiled.refNodes, isPwlTable: true };
+  };
+
+  const pushPrimitive = (kind, name, tokens, raw, resolveNode, modMap, instPrefix = '') => {
     const prevCount = elements.length;
     if (kind === 'R') {
-      const mod = modMap[tokens[3]];
+      const mod = findEntryCI(modMap, tokens[3]);
       if (mod && ['NTC', 'PTC', 'PPTC'].includes(mod.type)) {
         const rmMatch = raw.match(/\bRMODE\s*=\s*([^\s]+)/i);
         const rthM = raw.match(/\bRTHJA\s*=\s*([^\s]+)/i);
@@ -534,19 +975,23 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         };
         elements.push(buildThermalPassiveElement(mod.type, name, resolveNode(tokens[1]), resolveNode(tokens[2]), params, parseSpiceValue));
       } else {
+        const isResModel = mod && (mod.type === 'RES' || mod.type === 'R');
+        const rawValToken = (isResModel && tokens[4]) ? tokens[4] : ((Number.isNaN(parseSpiceValue(tokens[3])) && tokens[4]) ? tokens[4] : tokens[3]);
         const tc1M = raw.match(/\bTC1\s*=\s*([^\s]+)/i);
         const tc2M = raw.match(/\bTC2\s*=\s*([^\s]+)/i);
+        const tc1Val = tc1M ? parseSpiceValue(tc1M[1]) : (isResModel && mod.params?.TC1 !== undefined ? parseSpiceValue(mod.params.TC1) : 0);
+        const tc2Val = tc2M ? parseSpiceValue(tc2M[1]) : (isResModel && mod.params?.TC2 !== undefined ? parseSpiceValue(mod.params.TC2) : 0);
         elements.push({
           type: 'R', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
-          val: Math.max(1e-6, parseSpiceValue(tokens[3])),
-          tc1: tc1M ? parseSpiceValue(tc1M[1]) : 0,
-          tc2: tc2M ? parseSpiceValue(tc2M[1]) : 0
+          val: Math.max(1e-6, parseSpiceValue(rawValToken)),
+          tc1: tc1Val,
+          tc2: tc2Val
         });
       }
     } else if (kind === 'C') {
       const icMatch = raw.match(/\bIC\s*=\s*([^\s]+)/i);
       const icVal = icMatch ? parseSpiceValue(icMatch[1]) : null;
-      const mod = modMap[tokens[3]];
+      const mod = findEntryCI(modMap, tokens[3]);
       const mp = mod?.params || {};
       const capVal = mod ? parseSpiceValue(mp.C || '100n') : parseSpiceValue(tokens[3]);
       const esrMatch = raw.match(/\bESR\s*=\s*([^\s]+)/i);
@@ -554,13 +999,15 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
       elements.push({ type: 'C', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), val: Math.max(1e-15, capVal), esr: esrVal, vPrev: icVal ?? 0, iPrev: 0, ic: icVal });
     } else if (kind === 'E') {
       const valM = raw.match(/\bVALUE\s*=\s*(.+)$/i);
-      if (valM) {
-        const compiled = compileBehavioralExpr(valM[1], resolveNode);
+      const polyCompiled = !valM ? compilePolyExpr(raw, resolveNode) : null;
+      const tableCompiled = (!valM && !polyCompiled) ? compileTableExpr(raw, resolveNode) : null;
+      const behav = valM ? compileBehavioralExpr(valM[1], resolveNode) : (polyCompiled || tableCompiled);
+      if (behav) {
         elements.push({
           type: 'BEHAV_V', name,
           nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
-          branch: branchCount++,
-          ...compiled
+          branch: nextBranch(),
+          ...behav
         });
       } else {
         elements.push({
@@ -568,18 +1015,30 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
           nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
           nCtrlP: resolveNode(tokens[3]), nCtrlM: resolveNode(tokens[4]),
           gain: parseSpiceValue(tokens[5]),
-          branch: branchCount++
+          branch: nextBranch()
         });
       }
     } else if (kind === 'G') {
-      elements.push({
-        type: 'VCCS', name,
-        nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
-        nCtrlP: resolveNode(tokens[3]), nCtrlM: resolveNode(tokens[4]),
-        gain: parseSpiceValue(tokens[5])
-      });
+      const valM = raw.match(/\bVALUE\s*=\s*(.+)$/i);
+      const polyCompiled = !valM ? compilePolyExpr(raw, resolveNode) : null;
+      const tableCompiled = (!valM && !polyCompiled) ? compileTableExpr(raw, resolveNode) : null;
+      const behav = valM ? compileBehavioralExpr(valM[1], resolveNode) : (polyCompiled || tableCompiled);
+      if (behav) {
+        elements.push({
+          type: 'BEHAV_I', name,
+          n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
+          ...behav
+        });
+      } else {
+        elements.push({
+          type: 'VCCS', name,
+          nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
+          nCtrlP: resolveNode(tokens[3]), nCtrlM: resolveNode(tokens[4]),
+          gain: parseSpiceValue(tokens[5])
+        });
+      }
     } else if (kind === 'F') {
-      const fMod = modMap[tokens[3]];
+      const fMod = findEntryCI(modMap, tokens[3]);
       if (fMod?.type === 'PPTC') {
         const rmMatch = raw.match(/\bRMODE\s*=\s*([^\s]+)/i);
         elements.push(buildThermalPassiveElement('PPTC', name, resolveNode(tokens[1]), resolveNode(tokens[2]), {
@@ -587,23 +1046,27 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
           ...(rmMatch ? { RMODE: rmMatch[1] } : {})
         }, parseSpiceValue));
       } else {
+        const sName = instPrefix ? `${instPrefix}_${tokens[3]}` : tokens[3];
         elements.push({
           type: 'CCCS', name,
           n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]),
-          senseName: tokens[3],
+          senseName: sName,
           gain: parseSpiceValue(tokens[4])
         });
       }
     } else if (kind === 'H') {
+      const sName = instPrefix ? `${instPrefix}_${tokens[3]}` : tokens[3];
       elements.push({
         type: 'CCVS', name,
         nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
-        senseName: tokens[3],
+        senseName: sName,
         gain: parseSpiceValue(tokens[4]),
-        branch: branchCount++
+        branch: nextBranch()
       });
     } else if (kind === 'K') {
-      rawCouplings.push({ l1: tokens[1], l2: tokens[2], k: Math.max(-0.999999, Math.min(0.999999, parseFloat(tokens[3]) || 0)) });
+      const l1 = instPrefix ? `${instPrefix}_${tokens[1]}` : tokens[1];
+      const l2 = instPrefix ? `${instPrefix}_${tokens[2]}` : tokens[2];
+      rawCouplings.push({ l1, l2, k: Math.max(-0.999999, Math.min(0.999999, parseFloat(tokens[3]) || 0)) });
     } else if (kind === 'T') {
       const z0M = raw.match(/\bZ0\s*=\s*([^\s]+)/i);
       const tdM = raw.match(/\bTD\s*=\s*([^\s]+)/i);
@@ -613,8 +1076,8 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         n2p: resolveNode(tokens[3]), n2m: resolveNode(tokens[4]),
         z0: Math.max(1e-3, parseSpiceValue(z0M ? z0M[1] : '50')),
         td: Math.max(1e-12, parseSpiceValue(tdM ? tdM[1] : '10n')),
-        b1: branchCount++,
-        b2: branchCount++,
+        b1: nextBranch(),
+        b2: nextBranch(),
         history: []
       });
     } else if (kind === 'B') {
@@ -625,7 +1088,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         elements.push({
           type: 'OPAMP', name,
           nP: resolveNode(tanhM[3]), nM: resolveNode(tanhM[4]), nOut: resolveNode(tokens[1]),
-          branch: branchCount++,
+          branch: nextBranch(),
           gain: vSat * kSlope,
           vSat
         });
@@ -638,7 +1101,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
             elements.push({
               type: 'BEHAV_V', name,
               nOutP: resolveNode(tokens[1]), nOutM: resolveNode(tokens[2]),
-              branch: branchCount++,
+              branch: nextBranch(),
               ...compiled
             });
           } else {
@@ -651,7 +1114,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         }
       }
     } else if (kind === 'L') {
-      elements.push({ type: 'L', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), val: Math.max(1e-12, parseSpiceValue(tokens[3])), esr: 0.1, isat: 10, branch: branchCount++, iPrev: 0, vPrev: 0 });
+      elements.push({ type: 'L', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), val: Math.max(1e-12, parseSpiceValue(tokens[3])), esr: 0.1, isat: 10, branch: nextBranch(), iPrev: 0, vPrev: 0 });
     } else if (kind === 'V' || kind === 'I') {
       const rest = tokens.slice(3).join(' ');
       let wave = 'DC', dc = 0, acMag = 0, acPhase = 0, sinOffset = 0, sinAmp = 5, sinFreq = 1000, pulseV1 = 0, pulseV2 = 5, pulseTd = 0, pulseTr = null, pulseTf = null, pulseFreq = 1000, pulseDuty = 0.5, pwlPoints = null;
@@ -698,12 +1161,12 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         acPhase = parseFloat(acM[2] || 0) * Math.PI / 180;
       }
       if (kind === 'V') {
-        elements.push({ type: 'V', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), branch: branchCount++, wave, dc, acMag, acPhase, sinOffset, sinAmp, sinFreq, pulseV1, pulseV2, pulseTd, pulseTr, pulseTf, pulseFreq, pulseDuty, pwlPoints });
+        elements.push({ type: 'V', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), branch: nextBranch(), wave, dc, acMag, acPhase, sinOffset, sinAmp, sinFreq, pulseV1, pulseV2, pulseTd, pulseTr, pulseTf, pulseFreq, pulseDuty, pwlPoints });
       } else {
         elements.push({ type: 'I', name, n1: resolveNode(tokens[1]), n2: resolveNode(tokens[2]), wave, dc, acMag, acPhase, sinOffset, sinAmp, sinFreq, pulseV1, pulseV2, pulseTd, pulseTr, pulseTf, pulseFreq, pulseDuty, pwlPoints });
       }
     } else if (kind === 'D') {
-      const mod = modMap[tokens[3]];
+      const mod = findEntryCI(modMap, tokens[3]);
       const mp = mod?.params || {};
       const subType = mod?.type || 'D';
       elements.push({
@@ -714,7 +1177,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         rs: Math.max(0, parseSpiceValue(mp.RS || '0.05')), dir: mp.DIR || (subType === 'TVS' ? 'BI' : 'UNI')
       });
     } else if (kind === 'Q') {
-      const mod = modMap[tokens[4]];
+      const mod = findEntryCI(modMap, tokens[4]);
       const mp = mod?.params || {};
       elements.push({
         type: mod?.type === 'PNP' ? 'PNP' : 'NPN', name,
@@ -724,7 +1187,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         is: parseSpiceValue(mp.IS || '1e-14'), vaf: parseSpiceValue(mp.VAF || '100')
       });
     } else if (kind === 'M') {
-      const mod = modMap[tokens[5]];
+      const mod = findEntryCI(modMap, tokens[5]);
       const mp = mod?.params || {};
       const mosType = mod?.type === 'PMOS' ? 'PMOS' : 'NMOS';
       const wMatch = raw.match(/\bW\s*=\s*([^\s]+)/i);
@@ -738,7 +1201,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         kp, lambda: Math.max(0, parseSpiceValue(mp.LAMBDA || '0.01')), beta: kp * (wVal / lVal)
       });
     } else if (kind === 'J') {
-      const mod = modMap[tokens[4]];
+      const mod = findEntryCI(modMap, tokens[4]);
       const mp = mod?.params || {};
       const jType = mod?.type === 'PJF' ? 'PJF' : 'NJF';
       elements.push({
@@ -749,7 +1212,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         lambda: Math.max(0, parseSpiceValue(mp.LAMBDA || '0'))
       });
     } else if (kind === 'S') {
-      const mod = modMap[tokens[5]];
+      const mod = findEntryCI(modMap, tokens[5]);
       const mp = mod?.params || {};
       elements.push({
         type: 'SW', name,
@@ -763,18 +1226,18 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
       });
     } else if (kind === 'U') {
       const posTokens = tokens.filter((tk, idx) => idx === 0 || !tk.includes('='));
-      const mod3Pin = modMap[posTokens[4]];
+      const mod3Pin = findEntryCI(modMap, posTokens[4]);
       const isVreg = mod3Pin?.type === 'VREG';
-      const is5Pin = !isVreg && (posTokens.length >= 7 || modMap[posTokens[6]]?.type === 'OPAMP5');
+      const is5Pin = !isVreg && (posTokens.length >= 7 || findEntryCI(modMap, posTokens[6])?.type === 'OPAMP5');
       if (is5Pin) {
-        const mod = modMap[posTokens[6]];
+        const mod = findEntryCI(modMap, posTokens[6]);
         const mp = mod?.params || {};
         const parseNum = (v, fb) => { const x = parseSpiceValue(v); return Number.isFinite(x) ? x : fb; };
         elements.push({
           type: 'OPAMP5', name,
           nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]),
           nVp: resolveNode(tokens[3]), nVm: resolveNode(tokens[4]), nOut: resolveNode(tokens[5]),
-          branch: branchCount++,
+          branch: nextBranch(),
           gain: Math.max(10, parseNum(mp.GAIN ?? '100k', 100000)),
           gbw: Math.max(100, parseNum(mp.GBW ?? '1Meg', 1e6)),
           sr: Math.max(0, parseNum(mp.SR ?? '0.3Meg', 0.3e6)),
@@ -797,7 +1260,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
         elements.push({
           type: 'VREG', name,
           nIn: resolveNode(tokens[1]), nGnd: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
-          branch: branchCount++,
+          branch: nextBranch(),
           vOut: Math.max(0.1, parseNum(mp.VOUT ?? '5.0', 5.0)),
           vDrop: Math.max(0.01, parseNum(mp.VDROP ?? '2.0', 2.0)),
           rOut: Math.max(1e-4, parseNum(mp.ROUT ?? '5m', 0.005)),
@@ -812,11 +1275,11 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
           tJunction: 27
         });
       } else {
-        const mod = modMap[tokens[4]];
+        const mod = findEntryCI(modMap, tokens[4]);
         const mp = mod?.params || {};
         elements.push({
           type: 'OPAMP', name, nP: resolveNode(tokens[1]), nM: resolveNode(tokens[2]), nOut: resolveNode(tokens[3]),
-          branch: branchCount++, gain: parseSpiceValue(mp.GAIN || '100k'), vSat: parseSpiceValue(mp.VSAT || '13.5')
+          branch: nextBranch(), gain: parseSpiceValue(mp.GAIN || '100k'), vSat: parseSpiceValue(mp.VSAT || '13.5')
         });
       }
     }
@@ -824,7 +1287,7 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
     if (elements.length > prevCount) {
       const rthInline = raw.match(/\bRTHJA\s*=\s*([^\s]+)/i);
       const tauInline = raw.match(/\bTAUTH\s*=\s*([^\s]+)/i);
-      const modMatch = tokens.length >= 4 ? modMap[tokens[tokens.length - 1]] || modMap[tokens[3]] : null;
+      const modMatch = tokens.length >= 4 ? findEntryCI(modMap, tokens[tokens.length - 1]) || findEntryCI(modMap, tokens[3]) : null;
       const mp = modMatch?.params || {};
       const rthRaw = rthInline ? rthInline[1] : mp.RTHJA;
       const tauRaw = tauInline ? tauInline[1] : mp.TAUTH;
@@ -837,40 +1300,44 @@ export function parseNetlistTextToCircuit(text, extraModels = {}, extraSubckts =
     }
   };
 
-  for (const item of parsedItems) {
-    if (item.kind === 'X') {
-      const subName = item.tokens[item.tokens.length - 1];
-      const sub = allSubckts[subName];
-      if (!sub) continue;
-      const extPinNodes = item.tokens.slice(1, -1).map(ensureNode);
-      const pinMap = {};
-      sub.pins.forEach((pName, i) => { pinMap[pName] = extPinNodes[i] !== undefined ? extPinNodes[i] : -1; });
-      const resolveSubNode = nStr => {
-        if (nStr === '0' || nStr.toUpperCase() === 'GND') return -1;
-        if (pinMap[nStr] !== undefined) return pinMap[nStr];
-        return ensureNode(`${item.name}_${nStr}`);
-      };
-      const prevLen = elements.length;
-      const subMods = { ...allModels, ...sub.models };
-      for (const sl of sub.lines) {
-        const toks = sl.split(/\s+/);
-        pushPrimitive(toks[0][0].toUpperCase(), `${item.name}_${toks[0]}`, toks, sl, resolveSubNode, subMods);
+  const expandSubckt = (instName, extPinNodes, sub, depth = 0, instParams = {}) => {
+    if (!sub || depth > 16) return;
+    const mergedParams = { ...(sub.params || {}), ...(instParams || {}) };
+    const pinMap = {};
+    sub.pins.forEach((pName, i) => {
+      const idx = extPinNodes[i] !== undefined ? extPinNodes[i] : -1;
+      pinMap[pName] = idx;
+      pinMap[pName.toLowerCase()] = idx;
+    });
+    const resolveSubNode = nStr => {
+      const rawStr = String(nStr || '');
+      if (rawStr === '0' || rawStr.toUpperCase() === 'GND') return -1;
+      if (pinMap[rawStr] !== undefined) return pinMap[rawStr];
+      if (pinMap[rawStr.toLowerCase()] !== undefined) return pinMap[rawStr.toLowerCase()];
+      return ensureNode(`${instName}_${rawStr}`);
+    };
+    const prevLen = elements.length;
+    const subMods = { ...allModels, ...(sub.models || {}) };
+    for (const rawSl of (sub.lines || [])) {
+      const sl = evalBraceExpressions(rawSl, mergedParams);
+      const toks = sl.trim().split(/\s+/);
+      if (!toks[0]) continue;
+      const k = toks[0][0].toUpperCase();
+      if (k === 'X' && toks.length >= 3) {
+        const { pinTokens, subName: childSubName, params: childParams } = parseSubcktCallTokens(toks);
+        const childSub = findEntryCI(allSubckts, childSubName);
+        if (childSub) {
+          const childPins = pinTokens.map(resolveSubNode);
+          expandSubckt(`${instName}_${toks[0]}`, childPins, childSub, depth + 1, { ...mergedParams, ...childParams });
+        }
+      } else {
+        pushPrimitive(k, `${instName}_${toks[0]}`, toks, sl, resolveSubNode, subMods, instName);
       }
-      for (let ei = prevLen; ei < elements.length; ei++) elements[ei].subcktOwner = item.name;
-    } else {
-      pushPrimitive(item.kind, item.name, item.tokens, item.raw, ensureNode, allModels);
     }
-  }
+    for (let ei = prevLen; ei < elements.length; ei++) {
+      if (!elements[ei].subcktOwner) elements[ei].subcktOwner = instName;
+    }
+  };
 
-  const couplings = rawCouplings.map(c => {
-    const el1 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l1.toLowerCase());
-    const el2 = elements.find(e => e.type === 'L' && e.name.toLowerCase() === c.l2.toLowerCase());
-    if (!el1 || !el2) return null;
-    return { el1, el2, k: c.k, m: c.k * Math.sqrt(el1.val * el2.val) };
-  }).filter(Boolean);
-
-  if (simDirective && stepParam) simDirective.stepParam = stepParam;
-  if (simDirective && tempList) simDirective.tempList = tempList;
-
-  return { circuit: { nodeNames, nodeIdx, elements, couplings, numNodes: nodeNames.length, numBranches: branchCount, icMap, uic: Boolean(simDirective?.uic) }, simDirective };
+  return { pushPrimitive, expandSubckt };
 }

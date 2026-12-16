@@ -8,7 +8,7 @@ import { APP } from './state.js';
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
   NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40,
-  NTC: 150, PTC: 120, PPTC: 68,
+  NTC: 150, PTC: 120, PPTC: 68, TRACE: 50, VIA: 50,
   V: 0, V1P: 0, I: 0, C: 45
 };
 
@@ -195,6 +195,36 @@ export const COMPONENT_DEFS = {
       rMin: '0.180', r1Max: '1.000', rMode: 'NOM',
       iTest: '8.0', tTripTest: '0.3', pExp: '2.0', tTrip: '125', derate85: '0.43',
       rthJa: '68', tauTh: ''
+    }
+  },
+  TRACE: {
+    label: 'Pista PCB',
+    short: 'PISTA',
+    shortcut: 'PI',
+    prefix: 'TR',
+    category: 'Pasivos',
+    color: '#d97706',
+    pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
+    defaultProps: {
+      lengthMm: '25',
+      widthMm: '0.5',
+      copperUm: '35',
+      planeHeightMm: '0'
+    }
+  },
+  VIA: {
+    label: 'Vía PCB',
+    short: 'VIA',
+    shortcut: 'VI',
+    prefix: 'VIA',
+    category: 'Pasivos',
+    color: '#fb923c',
+    pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
+    defaultProps: {
+      drillMm: '0.3',
+      pcbThicknessMm: '1.6',
+      platingUm: '20',
+      count: '1'
     }
   },
   D: {
@@ -395,15 +425,19 @@ export const COMPONENT_DEFS = {
 export function getSubcktLocalPins(comp) {
   const sub = APP.spiceSubckts[comp.props?.model];
   const pinNames = (sub?.pins && sub.pins.length > 0) ? sub.pins : (comp.props?.pins || ['1', '2']);
+  const displayNames = (sub?.pinDisplayLabels && sub.pinDisplayLabels.length === pinNames.length)
+    ? sub.pinDisplayLabels
+    : pinNames;
   const n = pinNames.length;
   const leftCount = Math.ceil(n / 2);
   const rightCount = n - leftCount;
   return pinNames.map((name, idx) => {
+    const label = displayNames[idx] || name;
     if (idx < leftCount) {
-      return { name, x: -40, y: (idx - (leftCount - 1) / 2) * 40 };
+      return { name: label, x: -40, y: (idx - (leftCount - 1) / 2) * 40 };
     }
     const rIdx = idx - leftCount;
-    return { name, x: 40, y: (rIdx - (rightCount - 1) / 2) * 40 };
+    return { name: label, x: 40, y: (rIdx - (rightCount - 1) / 2) * 40 };
   });
 }
 
@@ -521,7 +555,39 @@ export const DEFAULT_SPICE_LIBRARY = `* Librería Estándar WebSPICE (.MODEL)
 .MODEL 0ZCF0150FF2C PPTC(IH=1.50 IT=3.00 VMAX=33 PD=1.5 RMIN=0.050 R1MAX=0.230 ITEST=8.0 TTRIPTEST=2.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
 .MODEL 0ZCF0200FF2C PPTC(IH=2.00 IT=4.00 VMAX=16 PD=1.5 RMIN=0.035 R1MAX=0.120 ITEST=8.0 TTRIPTEST=4.5 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
 .MODEL 0ZCF0300AF2C PPTC(IH=3.00 IT=5.20 VMAX=15 PD=1.5 RMIN=0.010 R1MAX=0.048 ITEST=8.0 TTRIPTEST=20.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
-.MODEL 0ZCF0500FF2A PPTC(IH=5.00 IT=10.00 VMAX=16 PD=1.5 RMIN=0.005 R1MAX=0.025 ITEST=20.0 TTRIPTEST=5.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)`;
+.MODEL 0ZCF0500FF2A PPTC(IH=5.00 IT=10.00 VMAX=16 PD=1.5 RMIN=0.005 R1MAX=0.025 ITEST=20.0 TTRIPTEST=5.0 PEXP=2.0 TTRIP=125 DERATE85=0.43 RTHJA=68)
+
+* Referencia de Tensión Shunt Programable TL431
+*              REFERENCE
+*              |  ANODE
+*              |  |  CATHODE
+*              |  |  |
+.SUBCKT TL431  1  2  3
+V1  6  7  DC  1.4V
+I1  2  4  1E-3
+R1  1  2  1.2E6
+R2  4  2  RMOD 2.495E3
+R3  5  7  .2
+D1  3  6  DMOD1
+D2  2  3  DMOD1
+D3  2  7  DMOD2
+E1  5  2  POLY(2)  (4,2)  (1,2)  0  710  -710
+.MODEL RMOD RES (TC1=1.4E-5 TC2=-1E-6)
+.MODEL DMOD1 D (RS=.3)
+.MODEL DMOD2 D (RS=1E-6)
+.ENDS
+
+* Optoacoplador Aislado Everlight EL357 (VCEO=80V, CTR configurable)
+* PINOUT: 1=Anode, 2=Cathode, 3=Collector, 4=Emitter
+.SUBCKT EL357 1 2 3 4 PARAMS: CTR_VAL=100
+V_SENSE 1 1a DC 0
+D1 1a 2 LED_IR
+F1 3 5 V_SENSE {CTR_VAL/10000}
+Q1 3 5 4 NPN_HV
+R_Base 5 4 100Meg
+.MODEL LED_IR D(IS=1.6e-16 N=1.5 RS=1.4 CJO=30p M=0.33 VJ=0.7)
+.MODEL NPN_HV NPN(IS=1e-14 BF=100 VAF=100 BR=5 VAR=100 RC=1 RE=0.1 CJE=10p CJC=8p TF=10n TR=100n BV=80 IBV=100n)
+.ENDS EL357`;
 
 export function evalNtcResistance(el, tempC = 27) {
   const tK = Math.max(50, (Number.isFinite(tempC) ? tempC : 27) + 273.15);
@@ -625,4 +691,80 @@ export function buildThermalPassiveElement(type, name, n1, n2, raw = {}, parseNu
     tripped: false,
     rEff: 0.5 * (rMin + r1Max)
   };
+}
+
+/**
+ * Calcula R(20°C), R(T), inductancia serie L, impedancia a 100 MHz, Z0 y corriente IPC
+ * de una pista de cobre rectangular sobre PCB.
+ */
+export function computePcbTraceElectricals(props = {}, tempC = 27) {
+  const numOr = (v, fb) => { const x = parseFloat(v); return Number.isFinite(x) ? x : fb; };
+  const lengthMm = Math.max(0.1, numOr(props.lengthMm, 25));
+  const widthMm = Math.max(0.05, numOr(props.widthMm, 0.5));
+  const copperUm = Math.max(1, numOr(props.copperUm, 35));
+  const planeHeightMm = Math.max(0, numOr(props.planeHeightMm, 0));
+  const tC = Number.isFinite(tempC) ? tempC : 27;
+
+  const tMm = copperUm / 1000;
+  // rho_Cu(20°C) = 1.724e-8 ohm·m -> 0.01724 ohm·mm·um / mm^2
+  const r20 = (0.01724 * lengthMm) / (widthMm * copperUm);
+  const alphaCu = 0.00393;
+  const rTemp = r20 * Math.max(0.1, 1 + alphaCu * (tC - 20));
+
+  let lNh;
+  let z0Ohm = null;
+  if (planeHeightMm > 0) {
+    const u = widthMm / planeHeightMm;
+    const z0Air = u <= 1
+      ? (376.73 / (2 * Math.PI)) * Math.log((8 / u) + (u / 4))
+      : 376.73 / (u + 1.393 + 0.667 * Math.log(u + 1.444));
+    const lPerMeterH = z0Air / 2.99792458e8;
+    lNh = Math.max(0.05 * lengthMm, lPerMeterH * (lengthMm * 1e-3) * 1e9);
+    // Estimación FR4 (er = 4.4)
+    const epsEff = 0.5 * (4.4 + 1) + 0.5 * (4.4 - 1) / Math.sqrt(1 + 12 / u);
+    z0Ohm = z0Air / Math.sqrt(epsEff);
+  } else {
+    const wt = widthMm + tMm;
+    const term = Math.log((2 * lengthMm) / wt) + 0.5 + 0.2235 * (wt / lengthMm);
+    lNh = Math.max(0.05 * lengthMm, 0.2 * lengthMm * term);
+  }
+  const lH = lNh * 1e-9;
+  const fcHz = rTemp / (2 * Math.PI * lH);
+  const z100MHz = Math.hypot(rTemp, 2 * Math.PI * 100e6 * lH);
+  // IPC-2221 externo (Delta T = 10°C): I = 0.048 * dT^0.44 * A_mil2^0.725
+  const areaMil2 = (widthMm / 0.0254) * (tMm / 0.0254);
+  const iMax10C = 0.048 * Math.pow(10, 0.44) * Math.pow(Math.max(1, areaMil2), 0.725);
+
+  return { lengthMm, widthMm, copperUm, planeHeightMm, r20, rTemp, lNh, lH, fcHz, z100MHz, z0Ohm, iMax10C, alphaCu };
+}
+
+/**
+ * Calcula R(20°C), R(T), inductancia serie L (Goldfarb), impedancia y corriente
+ * de 1 o N vías PCB metalizadas en paralelo.
+ */
+export function computePcbViaElectricals(props = {}, tempC = 27) {
+  const numOr = (v, fb) => { const x = parseFloat(v); return Number.isFinite(x) ? x : fb; };
+  const drillMm = Math.max(0.05, numOr(props.drillMm, 0.3));
+  const pcbThicknessMm = Math.max(0.1, numOr(props.pcbThicknessMm, 1.6));
+  const platingUm = Math.max(1, numOr(props.platingUm, 20));
+  const count = Math.max(1, Math.round(numOr(props.count, 1)));
+  const tC = Number.isFinite(tempC) ? tempC : 27;
+
+  const rOut = drillMm / 2;
+  const rIn = Math.max(0, rOut - platingUm / 1000);
+  const areaMm2 = Math.PI * (rOut * rOut - rIn * rIn);
+  const r20 = (1.724e-5 * pcbThicknessMm) / (count * Math.max(1e-6, areaMm2));
+  const alphaCu = 0.00393;
+  const rTemp = r20 * Math.max(0.1, 1 + alphaCu * (tC - 20));
+
+  const ratio = Math.max(1.05, (4 * pcbThicknessMm) / drillMm);
+  const lSingleNh = Math.max(0.05, 0.2 * pcbThicknessMm * (Math.log(ratio) + 1));
+  const lNh = lSingleNh / count;
+  const lH = lNh * 1e-9;
+  const fcHz = rTemp / (2 * Math.PI * lH);
+  const z100MHz = Math.hypot(rTemp, 2 * Math.PI * 100e6 * lH);
+  const areaMil2 = count * (areaMm2 / (0.0254 * 0.0254));
+  const iMax10C = 0.048 * Math.pow(10, 0.44) * Math.pow(Math.max(1, areaMil2), 0.725);
+
+  return { drillMm, pcbThicknessMm, platingUm, count, r20, rTemp, lNh, lH, fcHz, z100MHz, iMax10C, alphaCu };
 }

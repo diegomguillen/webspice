@@ -441,6 +441,14 @@ export function evalVregTarget(el, vIn, vGnd, vOut, iOut, ambientTempC = 27, isD
   return softMax(thScale * vAfterDrop - vDropLoad, 0, 0.005);
 }
 
+function getInductorEsr(el, ambientTempC = null) {
+  const baseEsr = Math.max(0, el.esr || 0);
+  if (!Number.isFinite(el.tc1) || el.tc1 === 0) return baseEsr;
+  const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
+  const tRef = Number.isFinite(el.tRef) ? el.tRef : 20;
+  return baseEsr * Math.max(0.05, 1 + el.tc1 * (tAmb - tRef));
+}
+
 export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0) {
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
@@ -484,7 +492,8 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       addMetric(el.name, 'C', i, pDiss, el);
     } else if (el.type === 'L') {
       const i = xSol[circuit.numNodes + el.branch] || 0;
-      addMetric(el.name, 'L', i, i * i * el.esr, el);
+      const esrEff = getInductorEsr(el, tAmb);
+      addMetric(el.name, 'L', i, i * i * esrEff, el);
     } else if (el.type === 'XFMR') {
       const ip = xSol[circuit.numNodes + el.bP] || 0;
       const is = xSol[circuit.numNodes + el.bS] || 0;
@@ -642,7 +651,8 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
   const hasOpamp = elements.some(e => e.type === 'OPAMP');
   const hasOpamp5 = elements.some(e => e.type === 'OPAMP5');
   const hasVreg = elements.some(e => e.type === 'VREG');
-  const hasNonlinear = hasOpamp || hasOpamp5 || hasVreg || elements.some(e =>
+  const hasTable = elements.some(e => e.isPwlTable);
+  const hasNonlinear = hasOpamp || hasOpamp5 || hasVreg || hasTable || elements.some(e =>
     e.type === 'D' || e.type === 'NPN' || e.type === 'PNP' ||
     e.type === 'NMOS' || e.type === 'PMOS' || e.type === 'NJF' || e.type === 'PJF' ||
     e.type === 'B' || e.type === 'BEHAV_V' || e.type === 'BEHAV_I' ||
@@ -650,7 +660,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
   );
   let converged = false;
   let iter = 0;
-  const maxIters = hasNonlinear ? 180 : 40;
+  const maxIters = hasTable ? 300 : (hasNonlinear ? 180 : 40);
   let prevMaxDiff = Infinity;
   let stallCount = 0;
   let prevStep = null;
@@ -675,7 +685,8 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
       if (n2 >= 0) z[n2] += cur;
     };
 
-    const tDiff = (ambientTempC !== null ? ambientTempC : getAmbientTempC()) - 27;
+    const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
+    const tDiff = tAmb - 27;
     for (const el of elements) {
       if (el.type === 'R') {
         const rEff = (el.tc1 || el.tc2) ? el.val * Math.max(1e-4, 1 + (el.tc1 || 0) * tDiff + (el.tc2 || 0) * tDiff * tDiff) : el.val;
@@ -707,20 +718,21 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         if (el.n1 >= 0) { G[el.n1][b] += 1; G[b][el.n1] += 1; }
         if (el.n2 >= 0) { G[el.n2][b] -= 1; G[b][el.n2] -= 1; }
 
+        const esrEff = getInductorEsr(el, tAmb);
         if (isDC || dt <= 0) {
-          G[b][b] -= Math.max(1e-6, el.esr);
+          G[b][b] -= Math.max(1e-6, esrEff);
         } else {
           const iCur = x[b] || el.iPrev;
           const phi = i => el.val * el.isat * Math.atan(i / el.isat);
           const lDiff = el.val / (1 + Math.pow(iCur / el.isat, 2));
           const deltaPhi = phi(iCur) - phi(el.iPrev);
           if (method === 'TRAP') {
-            const req = el.esr + (2 * lDiff) / dt;
+            const req = esrEff + (2 * lDiff) / dt;
             const veq = (2 / dt) * (lDiff * iCur - deltaPhi) + el.vPrev;
             G[b][b] -= req;
             z[b] -= veq;
           } else {
-            const req = el.esr + lDiff / dt;
+            const req = esrEff + lDiff / dt;
             const veq = (1 / dt) * (lDiff * iCur - deltaPhi);
             G[b][b] -= req;
             z[b] -= veq;
@@ -1068,6 +1080,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
     if (hasNonlinear && maxDiff >= 1e-6) {
       let alpha = 1.0;
       const opamp5Mode = !hasOpamp && (hasOpamp5 || hasVreg);
+      const behavMode = !hasOpamp && !opamp5Mode && hasTable;
       if (hasOpamp && maxNodeDiff > 0.25) {
         alpha = Math.min(alpha, 0.25 / maxNodeDiff);
       } else if (opamp5Mode && (iter > 0 || xInit !== null)) {
@@ -1082,8 +1095,21 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
           else if (maxDiff < prevMaxDiff * 0.6) stallCount = Math.max(0, stallCount - 2);
           if (maxNodeDiff > 1.0) alpha = Math.min(alpha, 1.0 / maxNodeDiff);
         }
+      } else if (behavMode) {
+        let dot = 0;
+        if (prevStep) {
+          for (let i = 0; i < numNodes; i++) dot += (xNext[i] - x[i]) * prevStep[i];
+        }
+        if (prevStep && dot < 0) {
+          stallCount += 2;
+        } else if (maxDiff < prevMaxDiff * 0.6) {
+          stallCount = Math.max(0, stallCount - 1);
+        }
+        if (maxNodeDiff > 0.5 && (iter > 0 || maxNodeDiff > 15)) {
+          alpha = Math.min(alpha, 0.5 / maxNodeDiff);
+        }
       }
-      if (!opamp5Mode) {
+      if (!opamp5Mode && !behavMode) {
         if (maxDiff > prevMaxDiff * 0.9) {
           stallCount++;
         } else if (maxDiff < prevMaxDiff * 0.7) {
@@ -1091,13 +1117,13 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         }
       }
       if (stallCount > 4) {
-        if (opamp5Mode) {
-          alpha = Math.min(alpha, Math.pow(0.5, Math.min(12, Math.floor((stallCount - 2) / 2))));
+        if (opamp5Mode || behavMode) {
+          alpha = Math.min(alpha, Math.pow(0.5, Math.min(14, Math.floor((stallCount - 2) / 2))));
         } else {
           alpha = Math.min(alpha, stallCount > 30 ? 0.02 : (stallCount > 15 ? 0.1 : 0.4));
         }
       }
-      if (opamp5Mode) {
+      if (opamp5Mode || behavMode) {
         prevStep = new Array(numNodes);
         for (let i = 0; i < numNodes; i++) prevStep[i] = xNext[i] - x[i];
       }
@@ -1282,7 +1308,8 @@ export function runCircuitAnalysis(circuit, config) {
           const v1 = el.n1 >= 0 ? xCur[el.n1] : 0;
           const v2 = el.n2 >= 0 ? xCur[el.n2] : 0;
           const iNew = xCur[circuit.numNodes + el.branch] || 0;
-          el.vPrev = (v1 - v2) - iNew * el.esr;
+          const esrEff = getInductorEsr(el, ambientTempC);
+          el.vPrev = (v1 - v2) - iNew * esrEff;
           el.iPrev = iNew;
         } else if (el.type === 'XFMR') {
           const vp = (el.nP1 >= 0 ? xCur[el.nP1] : 0) - (el.nP2 >= 0 ? xCur[el.nP2] : 0);
@@ -1372,7 +1399,7 @@ export function runCircuitAnalysis(circuit, config) {
           const br = circuit.numNodes + el.branch;
           if (el.n1 >= 0) { A[el.n1][br].re += 1; A[br][el.n1].re += 1; }
           if (el.n2 >= 0) { A[el.n2][br].re -= 1; A[br][el.n2].re -= 1; }
-          A[br][br].re -= el.esr;
+          A[br][br].re -= getInductorEsr(el, ambientTempC);
           A[br][br].im -= w * el.val;
         } else if (el.type === 'XFMR') {
           const bp = circuit.numNodes + el.bP;
