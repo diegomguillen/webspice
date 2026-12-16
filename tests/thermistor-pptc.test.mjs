@@ -13,6 +13,7 @@ import { PRESET_CIRCUITS } from '../js/presets.js';
 import { parseSpiceLibraryText, parseNetlistTextToCircuit } from '../js/spice-parser.js';
 import { updateTopologyAndNetlist, buildCircuitElementsFromSchematic } from '../js/topology.js';
 import { runCircuitAnalysis } from '../js/solver.js';
+import { evaluateMathProbes } from '../js/math-channel.js';
 import {
   fitNtcCurve,
   fitPtcCurve,
@@ -295,4 +296,54 @@ test('Preset pptc_overload_protection protege carga ante falta (S_Falta CLOSED) 
   });
   const iOpen = resOpen.simResult.traces['I(F1)'];
   assert.ok(iOpen.at(-1) > 0.5 && iOpen.at(-1) < 0.6, `Sin falta (<IH) debe mantener carga: I=${iOpen.at(-1)}`);
+});
+
+test('Preset rectifier_230vac_ntc rectifica 230VAC, limita inrush con NTC y expone I_inv_D1 / V_inv_D1', () => {
+  const preset = PRESET_CIRCUITS.rectifier_230vac_ntc;
+  assert.ok(preset, 'Falta preset rectifier_230vac_ntc');
+  assert.ok(Array.isArray(preset.notes) && preset.notes.length >= 3, 'El preset debe incluir notas de ayuda en el esquema');
+
+  APP.spiceModels = { ...FACTORY_LIB.models };
+  APP.spiceSubckts = {};
+  APP.probes = JSON.parse(JSON.stringify(preset.probes));
+  APP.wires = JSON.parse(JSON.stringify(preset.wires));
+  APP.components = JSON.parse(JSON.stringify(preset.components));
+  updateTopologyAndNetlist();
+  let ckt = buildCircuitElementsFromSchematic();
+  const resNtc = runCircuitAnalysis(ckt, {
+    simType: preset.simType,
+    tranStep: preset.tranStep,
+    tranStop: preset.tranStop,
+    tranMethod: preset.tranMethod,
+    ambientTempC: 27
+  });
+  assert.equal(resNtc.nonConvergedCount, 0);
+  evaluateMathProbes(resNtc.simResult, APP.probes);
+
+  const busProbe = APP.probes.find(p => p.label === 'V_bus_DC');
+  const vBus = resNtc.simResult.traces[busProbe.nodeName];
+  const iD1Ntc = resNtc.simResult.traces['I(D1)'];
+  const tNtc = resNtc.simResult.traces['T(RT_NTC)'];
+  const iInvD1 = resNtc.simResult.traces['MATH_pm1'];
+  const vInvD1 = resNtc.simResult.traces['MATH_pm2'];
+
+  const peakNtc = Math.max(...iD1Ntc);
+  assert.ok(Math.max(...vBus) > 295 && Math.max(...vBus) < 330, `V_bus_DC fuera de rango: ${Math.max(...vBus)}`);
+  assert.ok(tNtc.at(-1) > 40, `RT_NTC debe calentarse durante la precarga y carga: T=${tNtc.at(-1)}`);
+  assert.ok(Math.max(...iInvD1) > 5e-9 && Math.max(...iInvD1) < 20e-9, `I_inv_D1 esperada ~7nA @ 27C, obtenida ${Math.max(...iInvD1)}`);
+  assert.ok(Math.max(...vInvD1) > 300 && Math.max(...vInvD1) < 335, `V_inv_D1 esperada ~320V, obtenida ${Math.max(...vInvD1)}`);
+
+  // Cerrar S_Bypass: sin NTC el pico de inrush debe ser notablemente mayor
+  APP.components.find(c => c.name === 'S_Bypass').props.state = 'CLOSED';
+  updateTopologyAndNetlist();
+  ckt = buildCircuitElementsFromSchematic();
+  const resBypass = runCircuitAnalysis(ckt, {
+    simType: preset.simType,
+    tranStep: preset.tranStep,
+    tranStop: preset.tranStop,
+    tranMethod: preset.tranMethod,
+    ambientTempC: 27
+  });
+  const peakBypass = Math.max(...resBypass.simResult.traces['I(D1)']);
+  assert.ok(peakBypass > peakNtc * 1.5, `Sin NTC (${peakBypass.toFixed(1)}A) el pico de inrush debe superar claramente al del NTC (${peakNtc.toFixed(1)}A)`);
 });

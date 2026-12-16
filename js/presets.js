@@ -584,5 +584,76 @@ export const PRESET_CIRCUITS = {
     notes: [
       { id: 'n_bypass', x: -300, y: 120, text: 'Cambia S_Bypass (CLOSED ↔ OPEN) en Propiedades\npara ver el colapso/rebote de VCC_IC sin desacoplo.' }
     ]
+  },
+
+  rectifier_230vac_ntc: {
+    simType: 'TRAN',
+    tranStop: '150m',
+    tranStep: '200u',
+    tranMethod: 'BE',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac_230V', x: -360, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '325', sinFreq: '50' } },
+      { id: 'c2', type: 'R', name: 'R_red', x: -280, y: -40, rotation: 0, props: { value: '0.5' } },
+      { id: 'c3', type: 'NTC', name: 'RT_NTC', x: -160, y: -40, rotation: 0, props: { model: 'NTC_5D15_INRUSH', r25: '15', beta: '2800', rthJa: '45', tauTh: '20' } },
+      { id: 'c4', type: 'SW', name: 'S_Bypass', x: -160, y: -120, rotation: 0, props: { state: 'OPEN', rOn: '0.01', rOff: '100Meg' } },
+      { id: 'c5', type: 'D', name: 'D1', x: -40, y: -40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c6', type: 'D', name: 'D2', x: 40, y: -40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c7', type: 'D', name: 'D3', x: -40, y: 40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c8', type: 'D', name: 'D4', x: 40, y: 40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c9', type: 'C', name: 'C_bulk', x: 140, y: 0, rotation: 90, props: { value: '470u', esr: '0.2', pkg: 'EL_12X20' } },
+      { id: 'c10', type: 'R', name: 'R_load', x: 240, y: 0, rotation: 90, props: { value: '470' } },
+      { id: 'c11', type: 'GND', name: 'GND1', x: -40, y: 100, rotation: 0, props: {} },
+      { id: 'c12', type: 'GND', name: 'GND2', x: 140, y: 100, rotation: 0, props: {} },
+      { id: 'c13', type: 'GND', name: 'GND3', x: 240, y: 100, rotation: 0, props: {} },
+      { id: 'c14', type: 'R', name: 'R_ref', x: -260, y: 180, rotation: 90, props: { value: '1Meg' } },
+      { id: 'c15', type: 'GND', name: 'GND4', x: -260, y: 240, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -360, y1: -40, x2: -320, y2: -40 },
+      { id: 'w2', x1: -240, y1: -40, x2: -200, y2: -40 },
+      { id: 'w3', x1: -200, y1: -40, x2: -200, y2: -120 },
+      { id: 'w4', x1: -120, y1: -40, x2: -120, y2: -120 },
+      { id: 'w5', x1: -120, y1: -40, x2: -100, y2: -40 },
+      { id: 'w6', x1: -100, y1: -40, x2: -100, y2: 0 },
+      { id: 'w7', x1: -100, y1: 0, x2: -40, y2: 0 },
+      { id: 'w8', x1: -360, y1: 40, x2: -360, y2: 140 },
+      { id: 'w9', x1: -360, y1: 140, x2: 0, y2: 140 },
+      { id: 'w10', x1: 0, y1: 140, x2: 0, y2: 0 },
+      { id: 'w11', x1: 0, y1: 0, x2: 40, y2: 0 },
+      { id: 'w12', x1: -40, y1: -80, x2: 240, y2: -80 },
+      { id: 'w13', x1: 140, y1: -80, x2: 140, y2: -40 },
+      { id: 'w14', x1: 240, y1: -80, x2: 240, y2: -40 },
+      { id: 'w15', x1: -40, y1: 80, x2: 240, y2: 80 },
+      { id: 'w16', x1: 140, y1: 40, x2: 140, y2: 80 },
+      { id: 'w17', x1: 240, y1: 40, x2: 240, y2: 80 }
+    ],
+    probes: [
+      { id: 'p1', x: 140, y: -80, kind: 'V', unit: 'V', nodeName: 'N005', color: '#10b981', label: 'V_bus_DC', labelDx: -16, labelDy: -34, visible: true },
+      { id: 'p2', x: -280, y: -40, kind: 'I', unit: 'A', traceKey: 'I(R_red)', nodeName: 'R_red', compName: 'R_red', color: '#f59e0b', label: 'I_inrush_AC', labelDx: -34, labelDy: 22, visible: true },
+      { id: 'p3', x: -40, y: -40, kind: 'I', unit: 'A', traceKey: 'I(D1)', nodeName: 'D1', compName: 'D1', color: '#38bdf8', label: 'I(D1)', labelDx: -56, labelDy: -8, visible: false },
+      { id: 'p4', x: -160, y: -40, kind: 'T', unit: '°C', traceKey: 'T(RT_NTC)', nodeName: 'RT_NTC', compName: 'RT_NTC', color: '#fb923c', label: 'T(RT_NTC)', labelDx: -28, labelDy: 22, visible: false },
+      { id: 'pm1', kind: 'M', traceKey: 'MATH_pm1', label: 'I_inv_D1', expr: '(abs(I(D1)) - I(D1)) / 2', unit: 'A', color: '#f43f5e', visible: true },
+      { id: 'pm2', kind: 'M', traceKey: 'MATH_pm2', label: 'V_inv_D1', expr: 'V(N005, N003)', unit: 'V', color: '#a855f7', visible: false }
+    ],
+    notes: [
+      {
+        id: 'n_ntc_in',
+        x: -380,
+        y: -260,
+        text: '1) ENTRADA 230 VAC + PRECARGA NTC\n• 230 Vrms @ 50 Hz = 325 Vpk (R_red = 0.5 Ω simula línea).\n• RT_NTC (15 Ω @ 25 °C, τ=20 s) limita I_inrush_AC de ~43 A\n  a ~23 A (en paso por cero; >200 A sin NTC a 90° de fase).\n• T(RT_NTC) sube de 27 °C a ~68 °C en 150 ms bajando su R.\n• Prueba S_Bypass: OPEN (con NTC) ↔ CLOSED (sin NTC / relé).\n• R_ref (1 MΩ) solo aporta referencia SPICE al primario flotante.'
+      },
+      {
+        id: 'n_ntc_rev',
+        x: -10,
+        y: -260,
+        text: '2) ESTRÉS EN INVERSA DEL RECTIFICADOR (D1–D4)\n• I_inv_D1 aísla la corriente inversa de D1 (activa Normalizar o\n  deja solo I_inv_D1 para ver los ~7.0 nA de fuga a 27 °C).\n• Sube Temp. Ambiente a 100 °C para ver crecer I_R a ~1.17 µA,\n  o pon un diodo con BV < 325 V para ver la ruptura en inversa.\n• V_inv_D1 muestra VRRM ≈ 307 V con NTC (≈ 322 V con bypass).\n  (Modelo estático Shockley + BV, sin recuperación dinámica Qrr).'
+      },
+      {
+        id: 'n_ntc_bus',
+        x: 60,
+        y: 145,
+        text: '3) BUS DC Y FILTRADO BULK\n• V_bus_DC ≈ 295–306 Vdc (rizado ~11 Vpp @ 100 Hz) con NTC;\n  con S_Bypass CLOSED sube a ≈ 308–321 Vdc (~13 Vpp).\n• C_bulk (470 µF, ESR 0.2 Ω) + R_load (470 Ω ≈ 192–210 W).'
+      }
+    ]
   }
 };
