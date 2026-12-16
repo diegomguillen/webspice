@@ -15,7 +15,7 @@ import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
 import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
-import { buildCsvWaveform } from './csv-source.js';
+import { buildCsvWaveform, buildCsvIvCurve } from './csv-source.js';
 import { analyzeTransientSignal, formatSignalAdvisorReport } from './signal-advisor.js';
 import {
   encodeSharePayload,
@@ -1479,6 +1479,245 @@ function renderPropertyInspector() {
       addField('Corriente Base I0 (A)', 'i0');
       addField('Pendiente Lineal k1 (A/V)', 'k1');
       addField('Término Cuadrático k2 (A/V²)', 'k2');
+    }
+  } else if (comp.type === 'ELOAD_CSV') {
+    addField('Modo de Carga CSV', 'mode', 'select', [
+      { val: 'CSV_CC', label: 'Perfil Corriente dinámica: t → I(t)' },
+      { val: 'CSV_CP', label: 'Perfil Potencia dinámica: t → P(t)' },
+      { val: 'CSV_CR', label: 'Perfil Resistencia variable: t → R(t)' },
+      { val: 'CSV_IV', label: 'Curva Estática: V → I(V)' }
+    ]);
+
+    const mode = comp.props.mode || 'CSV_CC';
+    const isIv = mode === 'CSV_IV';
+    const unitSym = mode === 'CSV_CP' ? 'W' : (mode === 'CSV_CR' ? 'Ω' : 'A');
+    const dataObj = isIv ? buildCsvIvCurve(comp.props) : buildCsvWaveform(comp.props);
+
+    const csvBox = document.createElement('div');
+    csvBox.className = 'rounded-lg border border-lab-border bg-[#070a10] p-2.5 space-y-2';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.csv,.txt,text/csv';
+    fileInput.className = 'hidden';
+
+    const loadCsvFileObj = (file) => {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const text = String(ev.target?.result || '');
+        const testParsed = isIv
+          ? buildCsvIvCurve({ ...comp.props, csvRaw: text, csvChannel: '' })
+          : buildCsvWaveform({ ...comp.props, csvRaw: text, csvChannel: '' });
+        if (!testParsed.hasData) {
+          showToast(testParsed.error || 'No se pudo leer el archivo CSV', true);
+          return;
+        }
+        saveHistory();
+        comp.props.csvFile = file.name;
+        comp.props.csvRaw = text;
+        comp.props.csvChannel = testParsed.selectedChannel || '';
+        delete comp.props.csvOmittedInShare;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        refreshSharedCsvBanner();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+        showToast(`CSV cargado en ${comp.name} (${file.name}): ${testParsed.meta.pointCount.toLocaleString()} pts`);
+      };
+      reader.readAsText(file);
+    };
+
+    fileInput.addEventListener('change', e => {
+      loadCsvFileObj(e.target.files?.[0]);
+      fileInput.value = '';
+    });
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'flex items-center gap-1.5';
+    const btnLoad = document.createElement('button');
+    btnLoad.type = 'button';
+    btnLoad.className = 'flex-1 px-2.5 py-1.5 rounded bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/50 text-orange-200 text-[11px] font-semibold transition';
+    btnLoad.textContent = dataObj.hasData ? 'Cambiar archivo .CSV' : 'Cargar archivo .CSV';
+    btnLoad.addEventListener('click', () => fileInput.click());
+    btnRow.appendChild(btnLoad);
+
+    if (dataObj.hasData) {
+      const btnClear = document.createElement('button');
+      btnClear.type = 'button';
+      btnClear.title = 'Quitar CSV cargado';
+      btnClear.className = 'px-2 py-1.5 rounded bg-slate-800 hover:bg-red-500/20 border border-lab-border hover:border-red-400/50 text-slate-300 hover:text-red-300 text-[11px] transition';
+      btnClear.textContent = '×';
+      btnClear.addEventListener('click', () => {
+        saveHistory();
+        comp.props.csvRaw = '';
+        comp.props.csvFile = '';
+        comp.props.csvChannel = '';
+        delete comp.props.csvOmittedInShare;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        refreshSharedCsvBanner();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+        showToast('CSV eliminado de la carga electrónica');
+      });
+      btnRow.appendChild(btnClear);
+    }
+
+    csvBox.appendChild(fileInput);
+    csvBox.appendChild(btnRow);
+
+    csvBox.addEventListener('dragover', e => {
+      e.preventDefault();
+      csvBox.classList.add('border-orange-400');
+    });
+    csvBox.addEventListener('dragleave', () => csvBox.classList.remove('border-orange-400'));
+    csvBox.addEventListener('drop', e => {
+      e.preventDefault();
+      csvBox.classList.remove('border-orange-400');
+      const dropped = e.dataTransfer?.files?.[0];
+      if (dropped) loadCsvFileObj(dropped);
+    });
+
+    if (dataObj.hasData) {
+      const m = dataObj.meta;
+      const info = document.createElement('div');
+      info.className = 'text-[10px] font-mono text-slate-300 space-y-0.5 leading-tight';
+      if (isIv) {
+        const det = [
+          m.xUnitDetected ? `V:${m.xUnit}` : null,
+          m.yUnitDetected ? `I:${m.yUnit}` : null
+        ].filter(Boolean).join(' · ');
+        info.innerHTML = `
+          <div class="text-orange-300 font-semibold truncate" title="${comp.props.csvFile || ''}">${comp.props.csvFile || 'CSV I(V) cargado'}</div>
+          <div class="text-slate-400">${m.pointCount.toLocaleString()} pts · V: ${formatSI(m.vMin, 'V', 3)} … ${formatSI(m.vMax, 'V', 3)}</div>
+          <div class="text-slate-400">I: ${formatSI(m.iMin, 'A', 3)} … ${formatSI(m.iMax, 'A', 3)}</div>
+          ${det ? `<div class="text-emerald-300/90">Unidades cabecera: ${det}</div>` : ''}
+        `;
+      } else {
+        const det = [
+          m.timeUnitDetected ? `t:${m.timeUnit}` : null,
+          m.valueUnitDetected ? `y:${m.valueUnit}` : null
+        ].filter(Boolean).join(' · ');
+        info.innerHTML = `
+          <div class="text-orange-300 font-semibold truncate" title="${comp.props.csvFile || ''}">${comp.props.csvFile || 'CSV cargado'}</div>
+          <div class="text-slate-400">${m.pointCount.toLocaleString()} pts · Δt=${formatSI(m.dt, 's', 2)} · T=${formatSI(m.duration, 's', 3)}</div>
+          <div class="text-slate-400">Rango: ${formatSI(m.minVal, unitSym, 3)} … ${formatSI(m.maxVal, unitSym, 3)}</div>
+          ${det ? `<div class="text-emerald-300/90">Unidades cabecera: ${det}</div>` : ''}
+        `;
+      }
+      csvBox.appendChild(info);
+
+      // Mini vista previa del perfil temporal o curva I(V)
+      const xArr = isIv ? dataObj.volts : dataObj.times;
+      const yArr = isIv ? dataObj.currents : dataObj.values;
+      const prevCanvas = document.createElement('canvas');
+      prevCanvas.width = 230;
+      prevCanvas.height = 64;
+      prevCanvas.className = 'w-full h-16 rounded border border-lab-border/70 bg-[#05070c] block';
+      const pctx = prevCanvas.getContext('2d');
+      if (pctx && xArr.length > 1) {
+        const W = prevCanvas.width;
+        const H = prevCanvas.height;
+        const padX = 4;
+        const padY = 6;
+        const plotW = W - padX * 2;
+        const plotH = H - padY * 2;
+        const x0 = xArr[0];
+        const spanX = Math.max(1e-18, xArr[xArr.length - 1] - x0);
+        let yMin = isIv ? m.iMin : m.minVal;
+        let yMax = isIv ? m.iMax : m.maxVal;
+        if (Math.abs(yMax - yMin) < 1e-12) { yMin -= 1; yMax += 1; }
+        const spanY = yMax - yMin;
+
+        const binsMin = new Float64Array(plotW).fill(Infinity);
+        const binsMax = new Float64Array(plotW).fill(-Infinity);
+        for (let i = 0; i < xArr.length; i++) {
+          const bx = Math.min(plotW - 1, Math.max(0, Math.floor(((xArr[i] - x0) / spanX) * (plotW - 1))));
+          const val = yArr[i];
+          if (val < binsMin[bx]) binsMin[bx] = val;
+          if (val > binsMax[bx]) binsMax[bx] = val;
+        }
+        pctx.strokeStyle = '#fb923c';
+        pctx.lineWidth = 1.25;
+        pctx.beginPath();
+        let started = false;
+        for (let bx = 0; bx < plotW; bx++) {
+          if (binsMin[bx] === Infinity) continue;
+          const x = padX + bx;
+          const yHi = padY + plotH * (1 - (binsMax[bx] - yMin) / spanY);
+          const yLo = padY + plotH * (1 - (binsMin[bx] - yMin) / spanY);
+          if (!started) { pctx.moveTo(x, yLo); started = true; }
+          else pctx.lineTo(x, yLo);
+          if (Math.abs(yHi - yLo) > 0.5) pctx.lineTo(x, yHi);
+        }
+        pctx.stroke();
+      }
+      csvBox.appendChild(prevCanvas);
+
+      if (!isIv && m.duration > 0) {
+        const btnFitSim = document.createElement('button');
+        btnFitSim.type = 'button';
+        btnFitSim.className = 'w-full px-2 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-lab-border text-slate-200 text-[10.5px] transition';
+        const targetStop = Math.max(m.tEnd, m.duration);
+        btnFitSim.textContent = `Ajustar tStop (.TRAN) a ${formatSI(targetStop, 's', 3)}`;
+        btnFitSim.addEventListener('click', () => {
+          document.getElementById('simAnalysisType').value = 'TRAN';
+          document.getElementById('tranStop').value = formatSpiceCompact(targetStop);
+          updateSimParamVisibility();
+          updateTopologyAndNetlist();
+          if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+          showToast(`Duración .TRAN ajustada a ${document.getElementById('tranStop').value}s`);
+        });
+        csvBox.appendChild(btnFitSim);
+      }
+    } else {
+      const emptyWarn = document.createElement('div');
+      emptyWarn.className = 'rounded bg-amber-500/15 border border-amber-500/40 px-2 py-1.5 text-[10.5px] text-amber-200 leading-snug';
+      if (comp.props.csvOmittedInShare) {
+        emptyWarn.textContent = comp.props.csvFile
+          ? `Este enlace no incluye el CSV original (${comp.props.csvFile}). Cárgalo aquí o arrastra el archivo.`
+          : 'Este enlace no incluye los datos CSV. Carga el archivo .csv aquí o arrástralo.';
+      } else {
+        emptyWarn.textContent = isIv
+          ? 'Carga un CSV con 2 columnas (Tensión V, Corriente I) o arrástralo aquí.'
+          : 'Sin archivo CSV cargado. Pulsa el botón o arrastra un .csv aquí (carga pasiva a 0 mientras no haya CSV).';
+      }
+      csvBox.appendChild(emptyWarn);
+    }
+
+    fieldsBox.appendChild(csvBox);
+
+    if (dataObj.hasData && dataObj.channels.length > 1) {
+      addField('Columna / Canal CSV', 'csvChannel', 'select', dataObj.channels.map(c => ({
+        val: c.name,
+        label: c.unit ? `${c.name} [${c.unit}]` : c.name
+      })));
+    }
+
+    if (!isIv) {
+      addField('Modo temporal', 'csvTimeMode', 'select', [
+        { val: 'shift_zero', label: 'Desplazar inicio a t = 0' },
+        { val: 'from_trigger', label: 'Desde trigger (t ≥ 0)' },
+        { val: 'original', label: 'Tiempo original del CSV' }
+      ]);
+    }
+    const scaleLabel = mode === 'CSV_CC'
+      ? 'Escala (A/V o multiplicador)'
+      : mode === 'CSV_CP'
+        ? 'Escala (W/V o multiplicador)'
+        : mode === 'CSV_CR'
+          ? 'Escala (Ω/V o multiplicador)'
+          : 'Escala corriente (×)';
+    addField(scaleLabel, 'csvScale');
+    addField(`Offset (${unitSym})`, 'csvOffset');
+    if (!isIv) {
+      addField('Retardo td (s)', 'csvDelay');
+      addField('Al finalizar la señal', 'csvEndMode', 'select', [
+        { val: 'hold', label: 'Mantener último valor' },
+        { val: 'zero', label: 'Volver a 0' },
+        { val: 'repeat', label: 'Repetir en bucle' }
+      ]);
     }
   } else if (['D', 'DZ', 'DS', 'TVS'].includes(comp.type)) {
     addModelSelector([comp.type]);
@@ -3875,7 +4114,7 @@ function setupSignalAdvisorModal() {
   const getMinCsvDtInCircuit = () => {
     let minDt = Infinity;
     for (const c of APP.components) {
-      if (c.type !== 'VCSV' && c.type !== 'ICSV') continue;
+      if (c.type !== 'VCSV' && c.type !== 'ICSV' && !(c.type === 'ELOAD_CSV' && c.props?.mode !== 'CSV_IV')) continue;
       const wf = buildCsvWaveform(c.props);
       if (wf.hasData && wf.meta.dt > 0 && wf.meta.dt < minDt) {
         minDt = wf.meta.dt;

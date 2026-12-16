@@ -35,7 +35,23 @@ const VALUE_UNIT_MAP = {
   na: { mult: 1e-9, unit: 'nA', quantity: 'A' },
   a: { mult: 1, unit: 'A', quantity: 'A' },
   amp: { mult: 1, unit: 'A', quantity: 'A' },
-  amps: { mult: 1, unit: 'A', quantity: 'A' }
+  amps: { mult: 1, unit: 'A', quantity: 'A' },
+  kw: { mult: 1e3, unit: 'kW', quantity: 'W' },
+  w: { mult: 1, unit: 'W', quantity: 'W' },
+  watt: { mult: 1, unit: 'W', quantity: 'W' },
+  watts: { mult: 1, unit: 'W', quantity: 'W' },
+  mw: { mult: 1e-3, unit: 'mW', quantity: 'W' },
+  uw: { mult: 1e-6, unit: 'µW', quantity: 'W' },
+  'µw': { mult: 1e-6, unit: 'µW', quantity: 'W' },
+  'μw': { mult: 1e-6, unit: 'µW', quantity: 'W' },
+  mohm: { mult: 1e-3, unit: 'mΩ', quantity: 'Ω' },
+  'mω': { mult: 1e-3, unit: 'mΩ', quantity: 'Ω' },
+  ohm: { mult: 1, unit: 'Ω', quantity: 'Ω' },
+  ohms: { mult: 1, unit: 'Ω', quantity: 'Ω' },
+  'ω': { mult: 1, unit: 'Ω', quantity: 'Ω' },
+  kohm: { mult: 1e3, unit: 'kΩ', quantity: 'Ω' },
+  'kω': { mult: 1e3, unit: 'kΩ', quantity: 'Ω' },
+  megohm: { mult: 1e6, unit: 'MΩ', quantity: 'Ω' }
 };
 
 /**
@@ -67,17 +83,18 @@ export function detectHeaderUnit(headerText, kind = 'value') {
   }
 
   const patterns = [
-    /\bin\s+(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A)\b/i,
-    /[\(\[]\s*(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A)\s*[\)\]]/i,
-    /(?:^|[\s_,/:-])(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A)\s*$/i
+    /\bin\s+(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A|kW|mW|uW|µW|μW|watts?|W|MOhm|MegOhm|kOhm|mOhm|ohms?|MΩ|kΩ|mΩ|Ω)\b/i,
+    /[\(\[]\s*(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A|kW|mW|uW|µW|μW|watts?|W|MOhm|MegOhm|kOhm|mOhm|ohms?|MΩ|kΩ|mΩ|Ω)\s*[\)\]]/i,
+    /(?:^|[\s_,/:-])(kV|mV|uV|µV|μV|nV|volts?|V|kA|mA|uA|µA|μA|nA|amps?|A|kW|mW|uW|µW|μW|watts?|W|MOhm|MegOhm|kOhm|mOhm|ohms?|MΩ|kΩ|mΩ|Ω)\s*$/i
   ];
   for (const rx of patterns) {
     const m = raw.match(rx);
     if (m) {
       const token = m[1];
-      // Evitar confundir "M" mayúscula con "m" si alguien escribiera MV/MA (raro en osciloscopio, pero seguro)
       if (token === 'MV') return { mult: 1e6, unit: 'MV', quantity: 'V', detected: true };
       if (token === 'MA') return { mult: 1e6, unit: 'MA', quantity: 'A', detected: true };
+      if (token === 'MW') return { mult: 1e6, unit: 'MW', quantity: 'W', detected: true };
+      if (token === 'MΩ' || token === 'MOhm') return { mult: 1e6, unit: 'MΩ', quantity: 'Ω', detected: true };
       const key = token.toLowerCase();
       if (VALUE_UNIT_MAP[key]) return { ...VALUE_UNIT_MAP[key], detected: true };
     }
@@ -536,6 +553,168 @@ export function buildCsvWaveform(props = {}) {
       valueUnit: ch.unit,
       valueQuantity: ch.quantity,
       valueUnitDetected: ch.unitDetected
+    }
+  };
+}
+
+/**
+ * Evalúa una curva estática I(V) definida por tabla ordenada (volts, currents) en O(log N)
+ * devolviendo corriente i y conductancia incremental g = dI/dV para Newton-Raphson.
+ */
+export function evalPwlIvWithDerivative(volts, currents, v) {
+  const n = volts?.length || 0;
+  if (n === 0) return { i: v * 1e-9, g: 1e-9 };
+  if (n === 1) {
+    if (v <= 0) return { i: v * 1e-9, g: 1e-9 };
+    const th = Math.tanh(v / 0.05);
+    const i0 = Math.max(0, currents[0]);
+    return { i: i0 * th + 1e-9 * v, g: (i0 / 0.05) * (1 - th * th) + 1e-9 };
+  }
+
+  const v0 = volts[0];
+  const vLast = volts[n - 1];
+
+  // Si la tabla empieza en V >= 0 y se aplica tensión negativa, mantener comportamiento pasivo seguro
+  if (v0 >= 0 && v <= 0) {
+    return { i: v * 1e-9, g: 1e-9 };
+  }
+  if (v <= v0) {
+    if (v0 > 0) {
+      // Interpolar suavemente desde (0, 0) hasta (v0, currents[0]) para evitar saltos en v=0
+      const g = Math.max(1e-9, currents[0] / v0);
+      return { i: v * g, g };
+    }
+    return { i: currents[0] + (v - v0) * 1e-9, g: 1e-9 };
+  }
+  if (v >= vLast) {
+    // Extrapolación lineal con pendiente del último segmento (acotada para estabilidad)
+    const dv = volts[n - 1] - volts[n - 2];
+    const slope = dv > 1e-12 ? Math.max(1e-9, (currents[n - 1] - currents[n - 2]) / dv) : 1e-9;
+    return { i: currents[n - 1] + slope * (v - vLast), g: slope };
+  }
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (volts[mid] < v) lo = mid;
+    else hi = mid;
+  }
+
+  const dv = volts[hi] - volts[lo];
+  if (dv <= 1e-15) {
+    return { i: currents[hi], g: 1e-9 };
+  }
+  const slope = (currents[hi] - currents[lo]) / dv;
+  const iVal = currents[lo] + slope * (v - volts[lo]);
+  // En regiones de pendiente negativa pequeña o plana, mantener conductancia positiva mínima para Newton-Raphson
+  const gEff = Math.max(1e-9, slope);
+  return { i: iVal, g: gEff };
+}
+
+/**
+ * Construye una curva característica estática V -> I(V) desde un archivo CSV (col 0 = V, col N = I).
+ */
+export function buildCsvIvCurve(props = {}) {
+  const scaleRaw = parseSpiceValue(props.csvScale ?? '1');
+  const scale = Number.isFinite(scaleRaw) ? scaleRaw : 1;
+  const offsetRaw = parseSpiceValue(props.csvOffset ?? '0');
+  const offset = Number.isFinite(offsetRaw) ? offsetRaw : 0;
+
+  if (!props.csvRaw || !String(props.csvRaw).trim()) {
+    return {
+      hasData: false,
+      error: null,
+      volts: new Float64Array(0),
+      currents: new Float64Array(0),
+      channels: [],
+      selectedChannel: null,
+      meta: {
+        pointCount: 0,
+        vMin: 0,
+        vMax: 0,
+        iMin: offset,
+        iMax: offset,
+        xUnit: 'V',
+        yUnit: 'A',
+        xUnitDetected: false,
+        yUnitDetected: false
+      }
+    };
+  }
+
+  const parsed = parseOscilloscopeCsv(props.csvRaw);
+  if (!parsed.ok) {
+    return {
+      hasData: false,
+      error: parsed.error || 'CSV inválido',
+      volts: new Float64Array(0),
+      currents: new Float64Array(0),
+      channels: [],
+      selectedChannel: null,
+      meta: {
+        pointCount: 0,
+        vMin: 0,
+        vMax: 0,
+        iMin: offset,
+        iMax: offset,
+        xUnit: 'V',
+        yUnit: 'A',
+        xUnitDetected: false,
+        yUnitDetected: false
+      }
+    };
+  }
+
+  let ch = parsed.channels[0];
+  if (props.csvChannel) {
+    const byName = parsed.channels.find(c => c.name === props.csvChannel);
+    if (byName) ch = byName;
+  }
+
+  const vUnitInfo = detectHeaderUnit(parsed.timeHeader, 'value');
+  const vMult = vUnitInfo.quantity === 'V' ? vUnitInfo.mult : 1;
+  const iMult = ch.mult || 1;
+  const n = parsed.times.length;
+  const volts = new Float64Array(n);
+  const currents = new Float64Array(n);
+
+  let iMin = Infinity;
+  let iMax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    volts[i] = parsed.times[i] * vMult;
+    const iVal = ch.values[i] * iMult * scale + offset;
+    currents[i] = iVal;
+    if (iVal < iMin) iMin = iVal;
+    if (iVal > iMax) iMax = iVal;
+  }
+
+  return {
+    hasData: true,
+    error: null,
+    volts,
+    currents,
+    channels: parsed.channels.map(c => ({
+      index: c.index,
+      name: c.name,
+      unit: c.unit,
+      quantity: c.quantity,
+      mult: c.mult,
+      unitDetected: c.unitDetected
+    })),
+    selectedChannel: ch.name,
+    meta: {
+      pointCount: n,
+      vMin: volts[0],
+      vMax: volts[n - 1],
+      iMin,
+      iMax,
+      xHeader: parsed.timeHeader,
+      xUnit: vUnitInfo.quantity === 'V' ? vUnitInfo.unit : 'V',
+      xUnitDetected: vUnitInfo.quantity === 'V' && vUnitInfo.detected,
+      yHeader: ch.name,
+      yUnit: ch.unit || 'A',
+      yUnitDetected: ch.unitDetected
     }
   };
 }

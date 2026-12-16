@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { parseSpiceValue } from './utils.js';
-import { evalPwlTypedAtTime } from './csv-source.js';
+import { evalPwlTypedAtTime, evalPwlIvWithDerivative } from './csv-source.js';
 import { APP, getAmbientTempC, getThermalVoltage } from './state.js';
 import {
   DEFAULT_RTH_JA,
@@ -152,7 +152,46 @@ export function evalSourceAtTime(el, t, isDC = false) {
   return el.dc;
 }
 
-export function evalElectronicLoad(el, v) {
+export function evalElectronicLoad(el, v, t = 0, isDC = false) {
+  if (el.mode === 'CSV_CC') {
+    const rawTarget = (isDC || !el.pwlTimes?.length)
+      ? (el.dc ?? 0)
+      : evalPwlTypedAtTime(el.pwlTimes, el.pwlValues, t, el.pwlEndMode || 'hold');
+    const iSet = Math.max(0, rawTarget);
+    if (v <= 0) return { i: v * 1e-9, g: 1e-9 };
+    const th = Math.tanh(v / 0.05);
+    return { i: iSet * th + 1e-9 * v, g: (iSet / 0.05) * (1 - th * th) + 1e-9 };
+  }
+  if (el.mode === 'CSV_CP') {
+    const rawTarget = (isDC || !el.pwlTimes?.length)
+      ? (el.dc ?? 0)
+      : evalPwlTypedAtTime(el.pwlTimes, el.pwlValues, t, el.pwlEndMode || 'hold');
+    const pSet = Math.max(0, rawTarget);
+    if (v <= 0) return { i: v * 1e-9, g: 1e-9 };
+    if (v < 0.2) {
+      const gLin = pSet / 0.04;
+      return { i: gLin * v, g: gLin + 1e-9 };
+    }
+    return { i: pSet / v, g: 1e-4 };
+  }
+  if (el.mode === 'CSV_CR') {
+    const rawTarget = (isDC || !el.pwlTimes?.length)
+      ? (el.dc ?? 1e6)
+      : evalPwlTypedAtTime(el.pwlTimes, el.pwlValues, t, el.pwlEndMode || 'hold');
+    if (rawTarget <= 0) return { i: v * 1e-9, g: 1e-9 };
+    const rEff = Math.max(1e-3, rawTarget);
+    const g = 1 / rEff;
+    return { i: v * g, g };
+  }
+  if (el.mode === 'CSV_IV') {
+    if (el.ivVolts?.length && el.ivCurrents?.length) {
+      return evalPwlIvWithDerivative(el.ivVolts, el.ivCurrents, v);
+    }
+    const iSet = Math.max(0, el.dc ?? 0);
+    if (v <= 0) return { i: v * 1e-9, g: 1e-9 };
+    const th = Math.tanh(v / 0.05);
+    return { i: iSet * th + 1e-9 * v, g: (iSet / 0.05) * (1 - th * th) + 1e-9 };
+  }
   if (el.mode === 'CR') {
     const g = 1 / el.rSet;
     return { i: v * g, g };
@@ -559,7 +598,7 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       addMetric(el.name, 'SW', v * g, Math.abs(v * v * g), el);
     } else if (el.type === 'ELOAD') {
       const v = vN(el.n1) - vN(el.n2);
-      const { i } = evalElectronicLoad(el, v);
+      const { i } = evalElectronicLoad(el, v, simTime, isDC);
       addMetric(el.name, 'ELOAD', i, Math.abs(v * i), el);
     } else if (el.type === 'OPAMP') {
       const iOut = xSol[circuit.numNodes + el.branch] || 0;
@@ -793,7 +832,7 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
         const v1 = el.n1 >= 0 ? x[el.n1] : 0;
         const v2 = el.n2 >= 0 ? x[el.n2] : 0;
         const vd = v1 - v2;
-        const { i, g } = evalElectronicLoad(el, vd);
+        const { i, g } = evalElectronicLoad(el, vd, t, isDC);
         stampG(el.n1, el.n2, g);
         stampI(el.n1, el.n2, i - g * vd);
       } else if (el.type === 'D') {
@@ -1439,7 +1478,7 @@ export function runCircuitAnalysis(circuit, config) {
           if (el.n2 >= 0) { b[el.n2].re += acRe; b[el.n2].im += acIm; }
         } else if (el.type === 'ELOAD') {
           const vd = (el.n1 >= 0 ? opSol.x[el.n1] : 0) - (el.n2 >= 0 ? opSol.x[el.n2] : 0);
-          const { g } = evalElectronicLoad(el, vd);
+          const { g } = evalElectronicLoad(el, vd, 0, true);
           stampAC(el.n1, el.n2, g, 0);
         } else if (el.type === 'D') {
           const vd = (el.n1 >= 0 ? opSol.x[el.n1] : 0) - (el.n2 >= 0 ? opSol.x[el.n2] : 0);

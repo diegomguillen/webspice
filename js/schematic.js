@@ -111,6 +111,44 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.stroke();
       break;
 
+    case 'ELOAD_CSV': {
+      const hasCsv = Boolean(comp.props?.csvRaw && String(comp.props.csvRaw).trim());
+      ctx.beginPath();
+      ctx.moveTo(0, -40); ctx.lineTo(0, -18);
+      ctx.moveTo(0, 18); ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.save();
+      if (!hasCsv) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = isSelected ? '#00e5ff' : '#f59e0b';
+      }
+      ctx.fillStyle = strokeColor + '22';
+      ctx.beginPath();
+      ctx.roundRect(-18, -18, 36, 36, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      // Flecha de carga pasiva a la izquierda + perfil de onda a la derecha
+      ctx.beginPath();
+      ctx.moveTo(-9, -11); ctx.lineTo(-9, 6);
+      ctx.moveTo(-13, 1); ctx.lineTo(-9, 7); ctx.lineTo(-5, 1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-1, 2);
+      ctx.lineTo(3, -6);
+      ctx.lineTo(6, 1);
+      ctx.lineTo(10, -4);
+      ctx.lineTo(14, 2);
+      ctx.stroke();
+      ctx.save();
+      ctx.font = '700 7px "JetBrains Mono", monospace';
+      ctx.fillStyle = hasCsv ? '#fed7aa' : '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.fillText('CSV', 0, 15);
+      ctx.restore();
+      break;
+    }
+
     case 'I':
       ctx.beginPath();
       ctx.moveTo(0, -40); ctx.lineTo(0, -20);
@@ -535,7 +573,7 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     ctx.save();
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.fillStyle = isSelected ? '#00e5ff' : '#e2e8f0';
-    const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'VCSV', 'I', 'ICSV', 'ELOAD', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
+    const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'VCSV', 'I', 'ICSV', 'ELOAD', 'ELOAD_CSV', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
     const lx = isVert ? comp.x + 26 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.x + 14 : comp.x - 16);
     const ly = isVert ? comp.y - 6 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.y - 26 : comp.y - 18);
     ctx.fillText(comp.name, lx, ly);
@@ -560,6 +598,16 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       else if (pr.mode === 'CP') valLabel = `CP ${pr.pSet}W`;
       else valLabel = `${pr.mode} (${pr.i0})`;
     }
+    else if (comp.type === 'ELOAD_CSV') {
+      const hasCsv = Boolean(pr.csvRaw && String(pr.csvRaw).trim());
+      const tagMap = { CSV_CC: 'I(t)', CSV_CP: 'P(t)', CSV_CR: 'R(t)', CSV_IV: 'I(V)' };
+      const tag = tagMap[pr.mode] || 'I(t)';
+      if (hasCsv) {
+        valLabel = pr.csvFile ? `${tag} ${pr.csvFile}` : `${tag} CSV`;
+      } else {
+        valLabel = pr.csvFile ? `⚠ Cargar: ${pr.csvFile}` : `⚠ ${tag} Sin CSV`;
+      }
+    }
     else if (comp.type === 'VAC') valLabel = `${String(pr.sinAmp || '').replace(/V$/i, '')}V @ ${String(pr.sinFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'VPULSE') valLabel = `PUL ${String(pr.pulseV2 || '').replace(/V$/i, '')}V @ ${String(pr.pulseFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'I') valLabel = `${String(pr.dc || '').replace(/A$/i, '')}A`;
@@ -582,7 +630,7 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
 
     if (valLabel) {
       ctx.font = '400 10px "JetBrains Mono", monospace';
-      const missingCsv = (comp.type === 'VCSV' || comp.type === 'ICSV') && !(pr.csvRaw && String(pr.csvRaw).trim());
+      const missingCsv = (comp.type === 'VCSV' || comp.type === 'ICSV' || comp.type === 'ELOAD_CSV') && !(pr.csvRaw && String(pr.csvRaw).trim());
       ctx.fillStyle = missingCsv ? '#fbbf24' : '#94a3b8';
       const valX = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.x - 36 : lx;
       const valY = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.y + 22 : ly + 13;

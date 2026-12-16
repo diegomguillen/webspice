@@ -6,7 +6,7 @@ import { DisjointSet, pointKey, isPointOnSegment, parseSpiceValue, formatSI } fr
 import { APP, getAmbientTempC } from './state.js';
 import { getComponentWorldPins, buildThermalPassiveElement, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
 import { createPrimitiveExpander, collectSubcktDependencies } from './spice-parser.js';
-import { buildCsvWaveform, sampleWaveformForNetlist } from './csv-source.js';
+import { buildCsvWaveform, buildCsvIvCurve, sampleWaveformForNetlist } from './csv-source.js';
 
 export function getNodeAtWorldPoint(wx, wy) {
   const k = pointKey(wx, wy);
@@ -457,6 +457,18 @@ export function updateTopologyAndNetlist() {
       }
     } else if (c.type === 'ELOAD') {
       lines.push(`* ELOAD ${c.name} ${n[0]} ${n[1]} MODE=${p.mode || 'CC'} ISET=${p.iSet || '100m'} RSET=${p.rSet || '100'} PSET=${p.pSet || '1'}`);
+    } else if (c.type === 'ELOAD_CSV') {
+      const mode = p.mode || 'CSV_CC';
+      const fileTag = p.csvFile ? ` FILE=${p.csvFile}` : ' SIN_CARGAR';
+      if (mode === 'CSV_IV') {
+        const iv = buildCsvIvCurve(p);
+        const ptsInfo = iv.hasData ? ` PTS=${iv.meta.pointCount}` : '';
+        lines.push(`* ELOAD_CSV ${c.name} ${n[0]} ${n[1]} MODE=CSV_IV${fileTag}${ptsInfo} SCALE=${p.csvScale ?? '1'} OFFSET=${p.csvOffset ?? '0'}`);
+      } else {
+        const wf = buildCsvWaveform(p);
+        const ptsInfo = wf.hasData ? ` PTS=${wf.meta.pointCount} DUR=${wf.meta.duration.toExponential(3)}s` : '';
+        lines.push(`* ELOAD_CSV ${c.name} ${n[0]} ${n[1]} MODE=${mode}${fileTag}${ptsInfo} TMODE=${p.csvTimeMode || 'shift_zero'} SCALE=${p.csvScale ?? '1'} OFFSET=${p.csvOffset ?? '0'}`);
+      }
     } else if (c.type === 'I') {
       lines.push(`${spiceCardName('I', c.name)} ${n[0]} ${n[1]} DC ${p.dc ?? 0} AC ${p.acMag ?? 0}`);
     } else if (c.type === 'VCSV' || c.type === 'ICSV') {
@@ -703,6 +715,34 @@ export function buildCircuitElementsFromSchematic() {
         k1: parseSpiceValue(p.k1 || '10m'),
         k2: parseSpiceValue(p.k2 || '5m')
       });
+    } else if (c.type === 'ELOAD_CSV') {
+      const mode = p.mode || 'CSV_CC';
+      if (mode === 'CSV_IV') {
+        const iv = buildCsvIvCurve(p);
+        elements.push({
+          type: 'ELOAD',
+          name: c.name,
+          n1: nodes[0],
+          n2: nodes[1],
+          mode: 'CSV_IV',
+          dc: Math.max(0, parseSpiceValue(p.csvOffset || 0)),
+          ivVolts: iv.hasData ? iv.volts : null,
+          ivCurrents: iv.hasData ? iv.currents : null
+        });
+      } else {
+        const wf = buildCsvWaveform(p);
+        elements.push({
+          type: 'ELOAD',
+          name: c.name,
+          n1: nodes[0],
+          n2: nodes[1],
+          mode,
+          dc: wf.hasData ? wf.dcAtZero : (mode === 'CSV_CR' ? Math.max(1e-3, parseSpiceValue(p.csvOffset || '1Meg') || 1e6) : Math.max(0, parseSpiceValue(p.csvOffset || 0))),
+          pwlTimes: wf.hasData ? wf.times : null,
+          pwlValues: wf.hasData ? wf.values : null,
+          pwlEndMode: wf.endMode || 'hold'
+        });
+      }
     } else if (c.type === 'I') {
       elements.push({
         type: 'I', name: c.name, n1: nodes[0], n2: nodes[1],

@@ -46,15 +46,17 @@ async function readAllStream(stream) {
   return out;
 }
 
+const CSV_COMPONENT_TYPES = ['VCSV', 'ICSV', 'ELOAD_CSV'];
+
 /**
- * Detecta fuentes CSV (VCSV / ICSV) presentes en una lista de componentes.
+ * Detecta componentes basados en CSV (VCSV / ICSV / ELOAD_CSV) presentes en una lista de componentes.
  */
 export function findCsvSourcesInComponents(components = []) {
   const list = [];
   let withData = 0;
   let missingData = 0;
   for (const c of (components || [])) {
-    if (c?.type !== 'VCSV' && c?.type !== 'ICSV') continue;
+    if (!CSV_COMPONENT_TYPES.includes(c?.type)) continue;
     const hasData = Boolean(c.props?.csvRaw && String(c.props.csvRaw).trim());
     if (hasData) withData++;
     else missingData++;
@@ -71,12 +73,12 @@ export function findCsvSourcesInComponents(components = []) {
 }
 
 /**
- * Elimina los datos crudos del CSV (`csvRaw`) de los componentes VCSV/ICSV antes de codificar
+ * Elimina los datos crudos del CSV (`csvRaw`) de los componentes VCSV/ICSV/ELOAD_CSV antes de codificar
  * un enlace compartido, manteniendo sus parámetros y el nombre de archivo de referencia.
  */
 export function sanitizeComponentsForShare(components = []) {
   return (components || []).map(c => {
-    if (c?.type !== 'VCSV' && c?.type !== 'ICSV') return c;
+    if (!CSV_COMPONENT_TYPES.includes(c?.type)) return c;
     const props = { ...(c.props || {}) };
     const hadData = Boolean(props.csvRaw && String(props.csvRaw).trim());
     delete props.csvRaw;

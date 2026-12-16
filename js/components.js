@@ -7,7 +7,7 @@ import { APP } from './state.js';
 
 export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
-  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40,
+  NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40, ELOAD_CSV: 40,
   NTC: 150, PTC: 120, PPTC: 68, TRACE: 50, VIA: 50,
   V: 0, V1P: 0, VCSV: 0, I: 0, ICSV: 0, C: 45
 };
@@ -159,6 +159,25 @@ export const COMPONENT_DEFS = {
     defaultProps: {
       mode: 'CC', iSet: '100m', rSet: '100', pSet: '1',
       i0: '1m', vScale: '1', k1: '10m', k2: '5m'
+    }
+  },
+  ELOAD_CSV: {
+    label: 'Carga Electrónica CSV',
+    short: 'LCSV',
+    prefix: 'LD',
+    category: 'Control',
+    color: '#fb923c',
+    pins: [{ name: '+', x: 0, y: -40 }, { name: '-', x: 0, y: 40 }],
+    defaultProps: {
+      mode: 'CSV_CC',
+      csvFile: '',
+      csvRaw: '',
+      csvChannel: '',
+      csvTimeMode: 'shift_zero',
+      csvScale: '1',
+      csvOffset: '0',
+      csvDelay: '0',
+      csvEndMode: 'hold'
     }
   },
   R: {
