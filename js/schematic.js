@@ -615,6 +615,7 @@ export function renderSchematic() {
   }
 
   for (const pr of APP.probes) {
+    if (pr.kind === 'M') continue;
     const isSelProbe = APP.selectedType === 'probe' && APP.selectedId === pr.id;
     const b = getProbeBadgeBounds(pr, schemCtx);
     const dx = b.x - pr.x;

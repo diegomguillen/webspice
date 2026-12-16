@@ -10,6 +10,7 @@ import { runCircuitAnalysis, computeElementMetrics } from './solver.js';
 import { getNodeAtWorldPoint, updateNodeListSummary, updateTopologyAndNetlist, buildCircuitElementsFromSchematic, computeRubberBandWires, computeDragWireUpdate } from './topology.js';
 import { schemCanvas, screenToWorld, snapToGrid, renderSchematic, fitSchematicToView, getSchematicNoteBounds, getProbeBadgeBounds } from './schematic.js';
 import { scopeCanvas, renderOscilloscope } from './scope.js';
+import { evaluateMathProbes, getAvailableSignalTokens } from './math-channel.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
@@ -114,6 +115,7 @@ export function runSpiceSimulation(useCustomNetlist = false) {
 
     const { opSol, simResult, nonConvergedCount } = runCircuitAnalysis(circuit, config);
     APP.simResult = simResult;
+    evaluateMathProbes(APP.simResult, APP.probes);
 
     APP.lastOpVoltages = { '0': 0 };
     circuit.nodeNames.forEach((nName, idx) => {
@@ -737,11 +739,14 @@ function renderPropertyInspector() {
     editor.classList.remove('hidden');
     if (rotateBtn) rotateBtn.classList.add('hidden');
 
-    const kindMap = { V: 'Tensión (V)', I: 'Corriente (I)', P: 'Potencia (P)', T: 'Temperatura (T)' };
+    const isMath = probe.kind === 'M';
+    const kindMap = { V: 'Tensión (V)', I: 'Corriente (I)', P: 'Potencia (P)', T: 'Temperatura (T)', M: 'Matemático (fx)' };
     const kindName = kindMap[probe.kind || 'V'] || 'Sonda';
     const baseTrace = probe.traceKey || probe.nodeName || '';
-    document.getElementById('propCompTitle').textContent = `Sonda de ${kindName}`;
-    document.getElementById('propCompNodes').textContent = `Traza SPICE: ${probe.kind === 'I' || probe.kind === 'P' || probe.kind === 'T' ? baseTrace : `V(${baseTrace})`}`;
+    document.getElementById('propCompTitle').textContent = isMath ? 'Canal Matemático (Math)' : `Sonda de ${kindName}`;
+    document.getElementById('propCompNodes').textContent = isMath
+      ? (probe._mathError ? `Error: ${probe._mathError}` : `Expresión: ${probe.expr || '—'}`)
+      : `Traza SPICE: ${probe.kind === 'I' || probe.kind === 'P' || probe.kind === 'T' ? baseTrace : `V(${baseTrace})`}`;
     fieldsBox.innerHTML = '';
 
     const nameWrap = document.createElement('div');
@@ -752,14 +757,15 @@ function renderPropertyInspector() {
     nameInp.placeholder = baseTrace;
     nameInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
     const commitProbeLabel = () => {
-      const next = nameInp.value.trim() || (probe.kind && probe.kind !== 'V' ? baseTrace : `V(${baseTrace})`);
+      const next = nameInp.value.trim() || (isMath ? 'Math' : (probe.kind && probe.kind !== 'V' ? baseTrace : `V(${baseTrace})`));
       if (next === probe.label) return;
       saveHistory();
       probe.label = next;
+      if (isMath && APP.simResult) evaluateMathProbes(APP.simResult, APP.probes);
       updateChannelChips();
       renderSchematic();
       renderOscilloscope();
-      showToast(`Sonda renombrada a "${next}"`);
+      showToast(`${isMath ? 'Canal' : 'Sonda'} renombrado a "${next}"`);
     };
     nameInp.addEventListener('change', commitProbeLabel);
     nameInp.addEventListener('keydown', e => {
@@ -770,6 +776,155 @@ function renderPropertyInspector() {
     });
     nameWrap.appendChild(nameInp);
     fieldsBox.appendChild(nameWrap);
+
+    if (isMath) {
+      const exprWrap = document.createElement('div');
+      exprWrap.className = 'space-y-1.5';
+      exprWrap.innerHTML = `<label class="block text-[11px] text-fuchsia-300 font-semibold">Fórmula Matemática</label>`;
+      const exprTa = document.createElement('textarea');
+      exprTa.rows = 2;
+      exprTa.spellcheck = false;
+      exprTa.value = probe.expr || '';
+      exprTa.placeholder = 'Ej: V(N001) - V(N002)   o   integ(V(out) * I(RL))';
+      exprTa.className = 'w-full bg-[#070a10] border border-fuchsia-500/40 rounded px-2.5 py-1.5 text-xs font-mono text-fuchsia-200 focus:border-fuchsia-400 focus:outline-none resize-y';
+
+      const errBox = document.createElement('div');
+      errBox.className = `text-[10px] font-mono px-2 py-1 rounded ${probe._mathError ? 'bg-red-950/50 border border-red-500/40 text-red-300' : 'hidden'}`;
+      errBox.textContent = probe._mathError || '';
+
+      const applyMathExpr = (withHistory = false) => {
+        const nextExpr = exprTa.value;
+        if (withHistory && nextExpr !== probe.expr) saveHistory();
+        probe.expr = nextExpr;
+        if (APP.simResult) evaluateMathProbes(APP.simResult, APP.probes);
+        else probe._mathError = null;
+        if (probe._mathError) {
+          errBox.textContent = probe._mathError;
+          errBox.classList.remove('hidden');
+          document.getElementById('propCompNodes').textContent = `Error: ${probe._mathError}`;
+        } else {
+          errBox.textContent = '';
+          errBox.classList.add('hidden');
+          document.getElementById('propCompNodes').textContent = `Expresión: ${probe.expr || '—'}`;
+        }
+        updateChannelChips();
+        renderOscilloscope();
+      };
+
+      exprTa.addEventListener('input', () => applyMathExpr(false));
+      exprTa.addEventListener('change', () => applyMathExpr(true));
+
+      const insertIntoExpr = (snippet) => {
+        const start = exprTa.selectionStart ?? exprTa.value.length;
+        const end = exprTa.selectionEnd ?? exprTa.value.length;
+        const before = exprTa.value.slice(0, start);
+        const after = exprTa.value.slice(end);
+        exprTa.value = before + snippet + after;
+        const caret = start + snippet.length;
+        exprTa.focus();
+        exprTa.setSelectionRange(caret, caret);
+        applyMathExpr(true);
+      };
+
+      exprWrap.appendChild(exprTa);
+      exprWrap.appendChild(errBox);
+
+      const hint = document.createElement('div');
+      hint.className = 'text-[10px] text-slate-400';
+      hint.textContent = 'Operadores: + - * / ^ · Funciones: abs(), sqrt(), ddt(), integ(), avg()';
+      exprWrap.appendChild(hint);
+
+      // Plantillas rápidas
+      const tplRow = document.createElement('div');
+      tplRow.className = 'flex flex-wrap gap-1 pt-0.5';
+      const sigs = getAvailableSignalTokens(APP.nodeMap, APP.probes, APP.simResult);
+      const sA = sigs[0] || 'V(N001)';
+      const sB = sigs[1] || 'V(N002)';
+      const sI = sigs.find(s => /^I\(/i.test(s)) || 'I(R1)';
+      const templates = [
+        { label: 'A - B', val: `${sA} - ${sB}`, unit: 'V' },
+        { label: 'V * I', val: `${sA} * ${sI}`, unit: 'W' },
+        { label: 'abs()', fn: 'abs' },
+        { label: 'sqrt()', fn: 'sqrt' },
+        { label: 'ddt()', fn: 'ddt' },
+        { label: 'integ()', fn: 'integ' },
+        { label: 'avg()', fn: 'avg' }
+      ];
+      templates.forEach(t => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'px-1.5 py-0.5 rounded bg-lab-panel hover:bg-slate-800 border border-fuchsia-500/30 text-[10px] font-mono text-fuchsia-200 transition';
+        btn.textContent = t.label;
+        btn.addEventListener('click', () => {
+          saveHistory();
+          if (t.fn) {
+            const inner = exprTa.value.trim() || sA;
+            exprTa.value = `${t.fn}(${inner})`;
+          } else {
+            exprTa.value = t.val;
+            if (t.unit) probe.unit = t.unit;
+          }
+          applyMathExpr(false);
+          renderPropertyInspector();
+        });
+        tplRow.appendChild(btn);
+      });
+      exprWrap.appendChild(tplRow);
+
+      // Botones para insertar señales disponibles
+      if (sigs.length > 0) {
+        const sigBox = document.createElement('div');
+        sigBox.className = 'space-y-1 pt-1';
+        sigBox.innerHTML = `<div class="text-[10px] text-slate-400">Señales disponibles (clic para insertar):</div>`;
+        const sigList = document.createElement('div');
+        sigList.className = 'flex flex-wrap gap-1 max-h-24 overflow-y-auto';
+        sigs.forEach(tok => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'px-1.5 py-0.5 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-[10px] font-mono text-cyan-300 transition';
+          b.textContent = tok;
+          b.addEventListener('click', () => insertIntoExpr(tok));
+          sigList.appendChild(b);
+        });
+        sigBox.appendChild(sigList);
+        exprWrap.appendChild(sigBox);
+      }
+      fieldsBox.appendChild(exprWrap);
+
+      // Unidad de salida
+      const unitWrap = document.createElement('div');
+      unitWrap.innerHTML = `<label class="block text-[11px] text-slate-400 mb-1">Unidad de salida</label>`;
+      const unitSel = document.createElement('select');
+      unitSel.className = 'w-full bg-lab-panel border border-lab-border rounded px-2.5 py-1.5 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none';
+      const units = [
+        { v: 'V', l: 'V (Voltios)' },
+        { v: 'A', l: 'A (Amperios)' },
+        { v: 'W', l: 'W (Vatios)' },
+        { v: 'J', l: 'J (Julios / Energía)' },
+        { v: 'C', l: 'C (Culombios / Carga)' },
+        { v: '%', l: '% (Porcentaje)' },
+        { v: 'V/s', l: 'V/s (Slew / Derivada)' },
+        { v: 'A/s', l: 'A/s (di/dt)' },
+        { v: '°C', l: '°C (Temperatura)' },
+        { v: 'dB', l: 'dB (Decibelios)' },
+        { v: '', l: 'Sin unidad (adimensional)' }
+      ];
+      const curUnit = probe.unit !== undefined ? probe.unit : 'V';
+      units.forEach(u => {
+        const opt = document.createElement('option');
+        opt.value = u.v;
+        opt.textContent = u.l;
+        if (u.v === curUnit) opt.selected = true;
+        unitSel.appendChild(opt);
+      });
+      unitSel.addEventListener('change', () => {
+        saveHistory();
+        probe.unit = unitSel.value;
+        renderOscilloscope();
+      });
+      unitWrap.appendChild(unitSel);
+      fieldsBox.appendChild(unitWrap);
+    }
 
     const visWrap = document.createElement('div');
     visWrap.className = 'pt-1';
@@ -810,6 +965,22 @@ function renderPropertyInspector() {
     });
     colorWrap.appendChild(swatches);
     fieldsBox.appendChild(colorWrap);
+
+    if (isMath) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'w-full py-1.5 rounded-lg bg-red-950/40 hover:bg-red-900/50 border border-red-500/40 text-xs text-red-300 font-medium transition';
+      delBtn.textContent = 'Eliminar Canal Matemático';
+      delBtn.addEventListener('click', () => {
+        saveHistory();
+        APP.probes = APP.probes.filter(p => p.id !== probe.id);
+        selectEntity(null, null);
+        updateChannelChips();
+        renderOscilloscope();
+        showToast('Canal matemático eliminado');
+      });
+      fieldsBox.appendChild(delBtn);
+    }
     return;
   }
 
@@ -1243,16 +1414,20 @@ function updateChannelChips() {
   const box = document.getElementById('channelChips');
   box.innerHTML = '';
   APP.probes.forEach(pr => {
+    const isMath = pr.kind === 'M';
     const chip = document.createElement('div');
-    chip.title = pr.visible
-      ? 'Clic para ocultar traza en el osciloscopio (se elimina desde el esquema)'
-      : 'Clic para mostrar traza en el osciloscopio';
+    chip.title = isMath
+      ? `${pr.expr || 'Canal matemático'} (clic para ocultar/mostrar, ✎ para editar fórmula)`
+      : (pr.visible
+        ? 'Clic para ocultar traza en el osciloscopio (se elimina desde el esquema)'
+        : 'Clic para mostrar traza en el osciloscopio');
     chip.className = `flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono cursor-pointer transition ${pr.visible ? 'opacity-100' : 'opacity-40 line-through'}`;
-    chip.style.borderColor = pr.color;
+    chip.style.borderColor = (isMath && pr._mathError) ? '#ef4444' : pr.color;
     chip.style.backgroundColor = pr.color + '18';
     chip.style.color = pr.color;
     chip.innerHTML = `
       <span class="w-2 h-2 rounded-full" style="background:${pr.color}; opacity:${pr.visible ? 1 : 0.4}"></span>
+      ${isMath ? '<span class="text-[9px] uppercase px-1 rounded bg-fuchsia-500/20 text-fuchsia-200">fx</span>' : ''}
       <span>${pr.label || `V(${pr.nodeName})`}</span>
     `;
     chip.addEventListener('click', () => {
@@ -1261,6 +1436,34 @@ function updateChannelChips() {
       renderSchematic();
       renderOscilloscope();
     });
+    if (isMath) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.title = 'Editar fórmula en Propiedades';
+      editBtn.className = 'ml-0.5 text-[10px] text-slate-300 hover:text-white leading-none';
+      editBtn.textContent = '✎';
+      editBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        selectEntity('probe', pr.id);
+        switchInspectorTab('props');
+      });
+      chip.appendChild(editBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.title = 'Eliminar canal matemático';
+      delBtn.className = 'text-[11px] text-slate-400 hover:text-red-400 leading-none';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        saveHistory();
+        APP.probes = APP.probes.filter(p => p.id !== pr.id);
+        if (APP.selectedType === 'probe' && APP.selectedId === pr.id) selectEntity(null, null);
+        updateChannelChips();
+        renderOscilloscope();
+      });
+      chip.appendChild(delBtn);
+    }
     box.appendChild(chip);
   });
 }
@@ -1310,6 +1513,8 @@ function loadPreset(presetKey) {
   APP.scopeNotes = [];
   APP.selectedId = null;
   APP.selectedType = null;
+  APP.scope.hoverFrac = null;
+  APP.scope.lastHoverFrac = null;
 
   document.getElementById('simAnalysisType').value = preset.simType || 'TRAN';
   updateSimParamVisibility();
@@ -1482,6 +1687,7 @@ schemCanvas.addEventListener('mousedown', e => {
   const probeTol = Math.max(10, 10 / APP.camera.zoom);
   for (let i = APP.probes.length - 1; i >= 0; i--) {
     const pr = APP.probes[i];
+    if (pr.kind === 'M') continue;
     const hitDot = Math.hypot(world.x - pr.x, world.y - pr.y) <= probeTol;
     const b = getProbeBadgeBounds(pr);
     const hitBadge = world.x >= b.x - 2 && world.x <= b.x + b.w + 2 && world.y >= b.y - 2 && world.y <= b.y + b.h + 2;
@@ -1878,6 +2084,7 @@ scopeCanvas.addEventListener('mousemove', e => {
   const plotH = Math.max(40, rect.height - padT - padB);
   if (sx >= padL && sx <= padL + plotW && sy >= padT && sy <= padT + plotH) {
     APP.scope.hoverFrac = (sx - padL) / plotW;
+    APP.scope.lastHoverFrac = APP.scope.hoverFrac;
     APP.scope.hoverSy = sy;
   } else {
     APP.scope.hoverFrac = null;
@@ -2210,6 +2417,8 @@ document.getElementById('btnClear').addEventListener('click', () => {
   APP.scopeNotes = [];
   APP.simResult = null;
   APP.lastOpVoltages = {};
+  APP.scope.hoverFrac = null;
+  APP.scope.lastHoverFrac = null;
   document.getElementById('simStatusBadge').classList.add('hidden');
   document.getElementById('simStatusBadge').classList.remove('flex');
   selectEntity(null, null);
@@ -2302,19 +2511,54 @@ document.getElementById('btnAddScopeNote')?.addEventListener('click', () => {
 });
 
 document.getElementById('chkCursors').addEventListener('change', renderOscilloscope);
+document.getElementById('chkNormalizeScope')?.addEventListener('change', e => {
+  APP.scope.normalizePerChannel = Boolean(e.target.checked);
+  renderOscilloscope();
+});
+document.getElementById('btnAddMathProbe')?.addEventListener('click', () => {
+  saveHistory();
+  const mathCount = APP.probes.filter(p => p.kind === 'M').length + 1;
+  const sigs = getAvailableSignalTokens(APP.nodeMap, APP.probes, APP.simResult);
+  let defaultExpr = 'V(N001)';
+  if (sigs.length >= 2) defaultExpr = `${sigs[0]} - ${sigs[1]}`;
+  else if (sigs.length === 1) defaultExpr = sigs[0];
+  const id = 'math_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
+  const mathProbe = {
+    id,
+    kind: 'M',
+    traceKey: 'MATH_' + id,
+    label: `Math${mathCount}`,
+    expr: defaultExpr,
+    unit: 'V',
+    color: PROBE_COLORS[APP.probes.length % PROBE_COLORS.length],
+    visible: true
+  };
+  APP.probes.push(mathProbe);
+  if (APP.simResult) evaluateMathProbes(APP.simResult, APP.probes);
+  updateChannelChips();
+  selectEntity('probe', mathProbe.id);
+  switchInspectorTab('props');
+  renderOscilloscope();
+  showToast(`Canal matemático "${mathProbe.label}" creado`);
+});
+
 document.getElementById('btnScopeAuto').addEventListener('click', () => {
   APP.scope.cursor1 = 0.25;
   APP.scope.cursor2 = 0.75;
   APP.scope.xStartFrac = 0;
   APP.scope.xEndFrac = 1;
+  APP.scope.hoverFrac = null;
+  APP.scope.lastHoverFrac = null;
   renderOscilloscope();
   showToast('Escala y cursores restablecidos');
 });
 
 document.getElementById('btnAddAllProbes').addEventListener('click', () => {
   const nodes = Array.from(new Set(Object.values(APP.nodeMap))).filter(n => n !== '0');
+  const mathProbes = APP.probes.filter(p => p.kind === 'M');
   APP.probes = [];
   autoCreateInitialProbes(nodes);
+  APP.probes.push(...mathProbes);
   updateChannelChips();
   updateNodeListSummary();
   renderSchematic();
@@ -2326,6 +2570,33 @@ document.getElementById('btnCopyNetlist').addEventListener('click', () => {
   ta.select();
   document.execCommand('copy');
   showToast('Netlist SPICE copiado al portapapeles');
+});
+
+document.getElementById('btnCopyScopeTraces')?.addEventListener('click', async () => {
+  const activeCount = APP.probes.filter(p => p.visible).length;
+  const text = document.getElementById('scopeTracesText')?.textContent || '';
+  if (!APP.simResult || activeCount === 0 || !text.trim()) {
+    showToast('No hay valores de trazas activos para copiar', true);
+    return;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error('Clipboard API unavailable');
+    }
+  } catch {
+    const tmp = document.createElement('textarea');
+    tmp.value = text;
+    tmp.setAttribute('readonly', '');
+    tmp.style.position = 'fixed';
+    tmp.style.opacity = '0';
+    document.body.appendChild(tmp);
+    tmp.select();
+    document.execCommand('copy');
+    document.body.removeChild(tmp);
+  }
+  showToast('Descripción de trazas copiada al portapapeles');
 });
 
 document.getElementById('btnRunCustomNetlist').addEventListener('click', () => runSpiceSimulation(true));
@@ -2594,6 +2865,8 @@ function importCircuitFromJsonText(rawText, fileName = '') {
     APP.selectedId = null;
     APP.selectedType = null;
     APP.simResult = null;
+    APP.scope.hoverFrac = null;
+    APP.scope.lastHoverFrac = null;
     if (data.sim) applySimSettings(data.sim);
     document.getElementById('importJsonArea').value = '';
     ioModal.classList.add('hidden');
@@ -2787,6 +3060,8 @@ async function loadFromCurrentUrlLocation() {
       APP.selectedId = null;
       APP.selectedType = null;
       APP.simResult = null;
+      APP.scope.hoverFrac = null;
+      APP.scope.lastHoverFrac = null;
       if (payload.sim) applySimSettings(payload.sim);
       if (payload.view) setViewMode(payload.view);
       showSharedBanner(payload.title || '');

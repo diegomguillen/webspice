@@ -50,7 +50,9 @@ export const APP = {
     xStartFrac: 0,
     xEndFrac: 1,
     hoverFrac: null,
+    lastHoverFrac: null,
     hoverSy: null,
+    normalizePerChannel: false,
     yScaleMult: 1.0,
     yOffset: 0
   }
