@@ -6,6 +6,7 @@ import { DisjointSet, pointKey, isPointOnSegment, parseSpiceValue, formatSI } fr
 import { APP, getAmbientTempC } from './state.js';
 import { getComponentWorldPins, buildThermalPassiveElement, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
 import { createPrimitiveExpander, collectSubcktDependencies } from './spice-parser.js';
+import { buildCsvWaveform, sampleWaveformForNetlist } from './csv-source.js';
 
 export function getNodeAtWorldPoint(wx, wy) {
   const k = pointKey(wx, wy);
@@ -407,8 +408,8 @@ export function updateTopologyAndNetlist() {
   const mappedDcSourceName = (rawName) => {
     const target = APP.components.find(c => c.name === rawName);
     if (!target) return rawName;
-    if (['V', 'VAC', 'VPULSE', 'V1P'].includes(target.type)) return spiceCardName('V', rawName);
-    if (target.type === 'I') return spiceCardName('I', rawName);
+    if (['V', 'VAC', 'VPULSE', 'V1P', 'VCSV'].includes(target.type)) return spiceCardName('V', rawName);
+    if (['I', 'ICSV'].includes(target.type)) return spiceCardName('I', rawName);
     return rawName;
   };
 
@@ -458,6 +459,21 @@ export function updateTopologyAndNetlist() {
       lines.push(`* ELOAD ${c.name} ${n[0]} ${n[1]} MODE=${p.mode || 'CC'} ISET=${p.iSet || '100m'} RSET=${p.rSet || '100'} PSET=${p.pSet || '1'}`);
     } else if (c.type === 'I') {
       lines.push(`${spiceCardName('I', c.name)} ${n[0]} ${n[1]} DC ${p.dc ?? 0} AC ${p.acMag ?? 0}`);
+    } else if (c.type === 'VCSV' || c.type === 'ICSV') {
+      const prefix = c.type === 'VCSV' ? 'V' : 'I';
+      const srcName = spiceCardName(prefix, c.name);
+      const wf = buildCsvWaveform(p);
+      if (wf.hasData) {
+        const previewPts = sampleWaveformForNetlist(wf, 8)
+          .map(pt => `${pt.t.toExponential(3)} ${pt.v.toPrecision(4)}`)
+          .join(' ');
+        const fileTag = p.csvFile ? ` FILE=${p.csvFile}` : '';
+        const truncNote = wf.meta.pointCount > 8 ? ` (resumen 8/${wf.meta.pointCount} pts)` : '';
+        lines.push(`${srcName} ${n[0]} ${n[1]} PWL(${previewPts}) ; CSV${fileTag} MODE=${p.csvTimeMode || 'shift_zero'} SCALE=${p.csvScale ?? '1'} OFFSET=${p.csvOffset ?? '0'}${truncNote}`);
+      } else {
+        const offsetVal = p.csvOffset || '0';
+        lines.push(`${srcName} ${n[0]} ${n[1]} DC ${offsetVal} ; CSV SIN CARGAR${p.csvFile ? ` (${p.csvFile})` : ''}`);
+      }
     } else if (['D', 'DZ', 'DS', 'TVS'].includes(c.type)) {
       lines.push(APP.spiceSubckts[p.model] ? `${spiceSubcktName(c.name)} ${n[0]} ${n[1]} ${p.model}` : `${spiceCardName('D', c.name)} ${n[0]} ${n[1]} ${p.model || '1N4007'}`);
     } else if (c.type === 'NPN' || c.type === 'PNP') {
@@ -690,10 +706,30 @@ export function buildCircuitElementsFromSchematic() {
     } else if (c.type === 'I') {
       elements.push({
         type: 'I', name: c.name, n1: nodes[0], n2: nodes[1],
+        wave: 'DC',
         dc: parseSpiceValue(p.dc || 0),
         acMag: parseSpiceValue(p.acMag || 0),
         acPhase: parseFloat(p.acPhase || 0) * Math.PI / 180
       });
+    } else if (c.type === 'VCSV' || c.type === 'ICSV') {
+      const wf = buildCsvWaveform(p);
+      const baseEl = {
+        type: c.type === 'VCSV' ? 'V' : 'I',
+        name: c.name,
+        n1: nodes[0],
+        n2: nodes[1],
+        wave: wf.hasData ? 'PWL' : 'DC',
+        dc: wf.dcAtZero,
+        acMag: parseSpiceValue(p.acMag || 0),
+        acPhase: parseFloat(p.acPhase || 0) * Math.PI / 180,
+        pwlTimes: wf.hasData ? wf.times : null,
+        pwlValues: wf.hasData ? wf.values : null,
+        pwlEndMode: wf.endMode || 'hold'
+      };
+      if (c.type === 'VCSV') {
+        baseEl.branch = branchCount++;
+      }
+      elements.push(baseEl);
     } else if (['D', 'DZ', 'DS', 'TVS'].includes(c.type)) {
       if (APP.spiceSubckts[p.model]) {
         expandSubcktElement(c.name, [nodes[0], nodes[1]], APP.spiceSubckts[p.model]);

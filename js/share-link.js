@@ -47,14 +47,56 @@ async function readAllStream(stream) {
 }
 
 /**
- * Construye el payload compartible para enlaces Altium excluyendo notas de esquema y osciloscopio.
+ * Detecta fuentes CSV (VCSV / ICSV) presentes en una lista de componentes.
+ */
+export function findCsvSourcesInComponents(components = []) {
+  const list = [];
+  let withData = 0;
+  let missingData = 0;
+  for (const c of (components || [])) {
+    if (c?.type !== 'VCSV' && c?.type !== 'ICSV') continue;
+    const hasData = Boolean(c.props?.csvRaw && String(c.props.csvRaw).trim());
+    if (hasData) withData++;
+    else missingData++;
+    list.push({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      csvFile: c.props?.csvFile || '',
+      hasData,
+      omittedInShare: Boolean(c.props?.csvOmittedInShare)
+    });
+  }
+  return { total: list.length, withData, missingData, list };
+}
+
+/**
+ * Elimina los datos crudos del CSV (`csvRaw`) de los componentes VCSV/ICSV antes de codificar
+ * un enlace compartido, manteniendo sus parámetros y el nombre de archivo de referencia.
+ */
+export function sanitizeComponentsForShare(components = []) {
+  return (components || []).map(c => {
+    if (c?.type !== 'VCSV' && c?.type !== 'ICSV') return c;
+    const props = { ...(c.props || {}) };
+    const hadData = Boolean(props.csvRaw && String(props.csvRaw).trim());
+    delete props.csvRaw;
+    if (hadData || props.csvOmittedInShare) {
+      props.csvOmittedInShare = true;
+    }
+    return { ...c, props };
+  });
+}
+
+/**
+ * Construye el payload compartible para enlaces Altium excluyendo notas de esquema y osciloscopio,
+ * así como los datos crudos de fuentes CSV (VCSV / ICSV).
  */
 export function buildSharePayload({ view, sim, components, wires, probes, title, customLib }) {
   const payload = {
     v: 1,
     view,
     sim,
-    components,
+    components: sanitizeComponentsForShare(components),
     wires,
     probes
   };

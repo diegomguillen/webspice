@@ -127,6 +127,59 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.stroke();
       break;
 
+    case 'VCSV':
+    case 'ICSV': {
+      const hasCsv = Boolean(comp.props?.csvRaw && String(comp.props.csvRaw).trim());
+      ctx.beginPath();
+      ctx.moveTo(0, -40); ctx.lineTo(0, -20);
+      ctx.moveTo(0, 20); ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.save();
+      if (!hasCsv) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = isSelected ? '#00e5ff' : '#f59e0b';
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fillStyle = '#0b0e14';
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (comp.type === 'VCSV') {
+        ctx.beginPath();
+        ctx.moveTo(-3.5, -12); ctx.lineTo(3.5, -12);
+        ctx.moveTo(0, -15.5); ctx.lineTo(0, -8.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-11, 4);
+        ctx.lineTo(-6, 4);
+        ctx.lineTo(-3, -4);
+        ctx.lineTo(1, 6);
+        ctx.lineTo(5, -2);
+        ctx.lineTo(11, 2);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(-7, -11); ctx.lineTo(-7, 9);
+        ctx.moveTo(-11, 4); ctx.lineTo(-7, 10); ctx.lineTo(-3, 4);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, 5);
+        ctx.lineTo(3, -5);
+        ctx.lineTo(6, 3);
+        ctx.lineTo(10, -2);
+        ctx.lineTo(13, 2);
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.font = '700 7px "JetBrains Mono", monospace';
+      ctx.fillStyle = hasCsv ? '#94a3b8' : '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.fillText('CSV', 0, 16);
+      ctx.restore();
+      break;
+    }
+
     case 'R':
       ctx.beginPath();
       ctx.moveTo(-40, 0); ctx.lineTo(-24, 0);
@@ -482,7 +535,7 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     ctx.save();
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.fillStyle = isSelected ? '#00e5ff' : '#e2e8f0';
-    const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'I', 'ELOAD', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
+    const isVert = (comp.rotation % 180) !== 0 || ['V', 'VAC', 'VPULSE', 'V1P', 'VCSV', 'I', 'ICSV', 'ELOAD', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(comp.type);
     const lx = isVert ? comp.x + 26 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.x + 14 : comp.x - 16);
     const ly = isVert ? comp.y - 6 : ((comp.type === 'OPAMP5' || comp.type === 'VREG') ? comp.y - 26 : comp.y - 18);
     ctx.fillText(comp.name, lx, ly);
@@ -510,6 +563,14 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     else if (comp.type === 'VAC') valLabel = `${String(pr.sinAmp || '').replace(/V$/i, '')}V @ ${String(pr.sinFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'VPULSE') valLabel = `PUL ${String(pr.pulseV2 || '').replace(/V$/i, '')}V @ ${String(pr.pulseFreq || '').replace(/Hz$/i, '')}Hz`;
     else if (comp.type === 'I') valLabel = `${String(pr.dc || '').replace(/A$/i, '')}A`;
+    else if (comp.type === 'VCSV' || comp.type === 'ICSV') {
+      const hasCsv = Boolean(pr.csvRaw && String(pr.csvRaw).trim());
+      if (hasCsv) {
+        valLabel = pr.csvFile ? `CSV: ${pr.csvFile}` : 'CSV cargado';
+      } else {
+        valLabel = pr.csvFile ? `⚠ Cargar: ${pr.csvFile}` : '⚠ Sin CSV';
+      }
+    }
     else if (['D', 'DS', 'NPN', 'PNP', 'NMOS', 'PMOS', 'OPAMP', 'OPAMP5', 'SUBCKT'].includes(comp.type)) valLabel = pr.model;
     else if (comp.type === 'VREG') valLabel = `${pr.model || '7805'} (${pr.vOut || '5'}V)`;
     else if (comp.type === 'NTC') valLabel = `${pr.model || 'NTC'} (${pr.r25 || '10k'})`;
@@ -521,7 +582,8 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
 
     if (valLabel) {
       ctx.font = '400 10px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#94a3b8';
+      const missingCsv = (comp.type === 'VCSV' || comp.type === 'ICSV') && !(pr.csvRaw && String(pr.csvRaw).trim());
+      ctx.fillStyle = missingCsv ? '#fbbf24' : '#94a3b8';
       const valX = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.x - 36 : lx;
       const valY = (!isVert && ['TRACE', 'VIA'].includes(comp.type)) ? comp.y + 22 : ly + 13;
       ctx.fillText(valLabel, valX, valY);

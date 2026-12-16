@@ -9,7 +9,7 @@ export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
   NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40,
   NTC: 150, PTC: 120, PPTC: 68, TRACE: 50, VIA: 50,
-  V: 0, V1P: 0, I: 0, C: 45
+  V: 0, V1P: 0, VCSV: 0, I: 0, ICSV: 0, C: 45
 };
 
 export const PACKAGE_THERMAL_PRESETS = {
@@ -108,6 +108,46 @@ export const COMPONENT_DEFS = {
     color: '#60a5fa',
     pins: [{ name: '+', x: 0, y: -40 }, { name: '-', x: 0, y: 40 }],
     defaultProps: { dc: '10m', acMag: '0' }
+  },
+  VCSV: {
+    label: 'Fuente Voltaje CSV',
+    short: 'VCSV',
+    prefix: 'V',
+    category: 'Fuentes',
+    color: '#06b6d4',
+    pins: [{ name: '+', x: 0, y: -40 }, { name: '-', x: 0, y: 40 }],
+    defaultProps: {
+      csvFile: '',
+      csvRaw: '',
+      csvChannel: '',
+      csvTimeMode: 'shift_zero',
+      csvScale: '1',
+      csvOffset: '0',
+      csvDelay: '0',
+      csvEndMode: 'hold',
+      acMag: '0',
+      acPhase: '0'
+    }
+  },
+  ICSV: {
+    label: 'Fuente Corriente CSV',
+    short: 'ICSV',
+    prefix: 'I',
+    category: 'Fuentes',
+    color: '#3b82f6',
+    pins: [{ name: '+', x: 0, y: -40 }, { name: '-', x: 0, y: 40 }],
+    defaultProps: {
+      csvFile: '',
+      csvRaw: '',
+      csvChannel: '',
+      csvTimeMode: 'shift_zero',
+      csvScale: '1',
+      csvOffset: '0',
+      csvDelay: '0',
+      csvEndMode: 'hold',
+      acMag: '0',
+      acPhase: '0'
+    }
   },
   ELOAD: {
     label: 'Carga Electrónica',

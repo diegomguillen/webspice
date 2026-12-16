@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { parseSpiceValue } from './utils.js';
+import { evalPwlTypedAtTime } from './csv-source.js';
 import { APP, getAmbientTempC, getThermalVoltage } from './state.js';
 import {
   DEFAULT_RTH_JA,
@@ -130,16 +131,23 @@ export function evalSourceAtTime(el, t, isDC = false) {
     if (phase < tr + pw) return v2;
     if (phase < tr + pw + tf) return v2 - (v2 - v1) * ((phase - tr - pw) / tf);
     return v1;
+  } else if (el.wave === 'PWL' && el.pwlTimes?.length && el.pwlValues?.length) {
+    return evalPwlTypedAtTime(el.pwlTimes, el.pwlValues, t, el.pwlEndMode || 'hold');
   } else if (el.wave === 'PWL' && el.pwlPoints?.length) {
     const pts = el.pwlPoints;
+    const n = pts.length;
+    if (n === 1) return pts[0].v;
     if (t <= pts[0].t) return pts[0].v;
-    for (let i = 1; i < pts.length; i++) {
-      if (t <= pts[i].t) {
-        const dtSeg = pts[i].t - pts[i - 1].t;
-        return dtSeg > 0 ? pts[i - 1].v + (pts[i].v - pts[i - 1].v) * ((t - pts[i - 1].t) / dtSeg) : pts[i].v;
-      }
+    if (t >= pts[n - 1].t) return pts[n - 1].v;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].t < t) lo = mid;
+      else hi = mid;
     }
-    return pts[pts.length - 1].v;
+    const dtSeg = pts[hi].t - pts[lo].t;
+    return dtSeg > 0 ? pts[lo].v + (pts[hi].v - pts[lo].v) * ((t - pts[lo].t) / dtSeg) : pts[hi].v;
   }
   return el.dc;
 }
@@ -449,7 +457,7 @@ function getInductorEsr(el, ambientTempC = null) {
   return baseEsr * Math.max(0.05, 1 + el.tc1 * (tAmb - tRef));
 }
 
-export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0) {
+export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, thermalState = null, dt = 0, simTime = 0) {
   const tAmb = ambientTempC !== null ? ambientTempC : getAmbientTempC();
   const Vt = getThermalVoltage(tAmb);
   const byComp = {};
@@ -504,7 +512,8 @@ export function computeElementMetrics(circuit, xSol, isDC, ambientTempC = null, 
       addMetric(el.name, 'V', i, Math.abs(v * i), el);
     } else if (el.type === 'I') {
       const v = vN(el.n1) - vN(el.n2);
-      addMetric(el.name, 'I', el.dc, Math.abs(v * el.dc), el);
+      const iVal = evalSourceAtTime(el, simTime, isDC);
+      addMetric(el.name, 'I', iVal, Math.abs(v * iVal), el);
     } else if (el.type === 'D') {
       const vd = vN(el.n1) - vN(el.n2);
       const { id } = evalDiode(el, vd, Vt);
@@ -776,7 +785,9 @@ export function solveNonlinearStep(circuit, t, dt, isDC, method = 'TRAP', xInit 
           : evalSourceAtTime(el, t, isDC);
         z[b] += val;
       } else if (el.type === 'I') {
-        const val = (el.name in overrideSources) ? overrideSources[el.name] : el.dc;
+        const val = (el.name in overrideSources)
+          ? overrideSources[el.name]
+          : evalSourceAtTime(el, t, isDC);
         stampI(el.n1, el.n2, val);
       } else if (el.type === 'ELOAD') {
         const v1 = el.n1 >= 0 ? x[el.n1] : 0;
@@ -1334,7 +1345,7 @@ export function runCircuitAnalysis(circuit, config) {
         }
       }
 
-      const metrics = computeElementMetrics(circuit, xCur, s === 0 && !useUic, ambientTempC, thermalState, s === 0 ? 0 : dt);
+      const metrics = computeElementMetrics(circuit, xCur, s === 0 && !useUic, ambientTempC, thermalState, s === 0 ? 0 : dt, t);
       for (const [k, v] of Object.entries(metrics)) {
         if (!traces[k]) traces[k] = [];
         traces[k].push(v);

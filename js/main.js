@@ -15,13 +15,15 @@ import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
 import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
+import { buildCsvWaveform } from './csv-source.js';
 import {
   encodeSharePayload,
   decodeSharePayload,
   extractUsedCustomLibraryText,
   buildSharePayload,
   buildShareUrl,
-  parseShareLocation
+  parseShareLocation,
+  findCsvSourcesInComponents
 } from './share-link.js';
 
 function autoCreateInitialProbes(nodeNames) {
@@ -1210,6 +1212,227 @@ function renderPropertyInspector() {
   } else if (comp.type === 'I') {
     addField('Corriente DC (A)', 'dc');
     addField('Magnitud AC (A)', 'acMag');
+  } else if (comp.type === 'VCSV' || comp.type === 'ICSV') {
+    const isVoltage = comp.type === 'VCSV';
+    const unitSym = isVoltage ? 'V' : 'A';
+    const wf = buildCsvWaveform(comp.props);
+
+    const csvBox = document.createElement('div');
+    csvBox.className = 'rounded-lg border border-lab-border bg-[#070a10] p-2.5 space-y-2';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.csv,.txt,text/csv';
+    fileInput.className = 'hidden';
+
+    const loadCsvFileObj = (file) => {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const text = String(ev.target?.result || '');
+        const testWf = buildCsvWaveform({ ...comp.props, csvRaw: text, csvChannel: '' });
+        if (!testWf.hasData) {
+          showToast(testWf.error || 'No se pudo leer el archivo CSV', true);
+          return;
+        }
+        saveHistory();
+        comp.props.csvFile = file.name;
+        comp.props.csvRaw = text;
+        comp.props.csvChannel = testWf.selectedChannel || '';
+        delete comp.props.csvOmittedInShare;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        refreshSharedCsvBanner();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+        showToast(`CSV cargado (${file.name}): ${testWf.meta.pointCount.toLocaleString()} pts`);
+      };
+      reader.readAsText(file);
+    };
+
+    fileInput.addEventListener('change', e => {
+      loadCsvFileObj(e.target.files?.[0]);
+      fileInput.value = '';
+    });
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'flex items-center gap-1.5';
+    const btnLoad = document.createElement('button');
+    btnLoad.type = 'button';
+    btnLoad.className = 'flex-1 px-2.5 py-1.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 text-[11px] font-semibold transition';
+    btnLoad.textContent = wf.hasData ? 'Cambiar archivo .CSV' : 'Cargar archivo .CSV';
+    btnLoad.addEventListener('click', () => fileInput.click());
+    btnRow.appendChild(btnLoad);
+
+    if (wf.hasData) {
+      const btnClear = document.createElement('button');
+      btnClear.type = 'button';
+      btnClear.title = 'Quitar CSV cargado';
+      btnClear.className = 'px-2 py-1.5 rounded bg-slate-800 hover:bg-red-500/20 border border-lab-border hover:border-red-400/50 text-slate-300 hover:text-red-300 text-[11px] transition';
+      btnClear.textContent = '×';
+      btnClear.addEventListener('click', () => {
+        saveHistory();
+        comp.props.csvRaw = '';
+        comp.props.csvFile = '';
+        comp.props.csvChannel = '';
+        delete comp.props.csvOmittedInShare;
+        updateTopologyAndNetlist();
+        renderPropertyInspector();
+        renderSchematic();
+        refreshSharedCsvBanner();
+        if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+        showToast('Señal CSV eliminada');
+      });
+      btnRow.appendChild(btnClear);
+    }
+
+    csvBox.appendChild(fileInput);
+    csvBox.appendChild(btnRow);
+
+    csvBox.addEventListener('dragover', e => {
+      e.preventDefault();
+      csvBox.classList.add('border-cyan-400');
+    });
+    csvBox.addEventListener('dragleave', () => csvBox.classList.remove('border-cyan-400'));
+    csvBox.addEventListener('drop', e => {
+      e.preventDefault();
+      csvBox.classList.remove('border-cyan-400');
+      const dropped = e.dataTransfer?.files?.[0];
+      if (dropped) loadCsvFileObj(dropped);
+    });
+
+    if (wf.hasData) {
+      const m = wf.meta;
+      const detectedUnits = [
+        m.timeUnitDetected ? `t:${m.timeUnit}` : null,
+        m.valueUnitDetected ? `y:${m.valueUnit}` : null
+      ].filter(Boolean).join(' · ');
+
+      const info = document.createElement('div');
+      info.className = 'text-[10px] font-mono text-slate-300 space-y-0.5 leading-tight';
+      info.innerHTML = `
+        <div class="text-cyan-300 font-semibold truncate" title="${comp.props.csvFile || ''}">${comp.props.csvFile || 'CSV cargado'}</div>
+        <div class="text-slate-400">${m.pointCount.toLocaleString()} pts · Δt=${formatSI(m.dt, 's', 2)} · T=${formatSI(m.duration, 's', 3)}</div>
+        <div class="text-slate-400">Rango: ${formatSI(m.minVal, unitSym, 3)} … ${formatSI(m.maxVal, unitSym, 3)}</div>
+        ${detectedUnits ? `<div class="text-emerald-300/90">Unidades cabecera: ${detectedUnits}</div>` : ''}
+      `;
+      csvBox.appendChild(info);
+
+      // Mini vista previa de la señal
+      const prevCanvas = document.createElement('canvas');
+      prevCanvas.width = 230;
+      prevCanvas.height = 64;
+      prevCanvas.className = 'w-full h-16 rounded border border-lab-border/70 bg-[#05070c] block';
+      const pctx = prevCanvas.getContext('2d');
+      if (pctx && wf.times.length > 1) {
+        const W = prevCanvas.width;
+        const H = prevCanvas.height;
+        const padX = 4;
+        const padY = 6;
+        const plotW = W - padX * 2;
+        const plotH = H - padY * 2;
+        const t0 = m.tStart;
+        const spanT = Math.max(1e-18, m.tEnd - m.tStart);
+        let yMin = m.minVal;
+        let yMax = m.maxVal;
+        if (Math.abs(yMax - yMin) < 1e-12) { yMin -= 1; yMax += 1; }
+        const spanY = yMax - yMin;
+
+        // Línea cero si está dentro del rango
+        if (yMin < 0 && yMax > 0) {
+          const yZero = padY + plotH * (1 - (0 - yMin) / spanY);
+          pctx.strokeStyle = 'rgba(148,163,184,0.25)';
+          pctx.lineWidth = 1;
+          pctx.beginPath();
+          pctx.moveTo(padX, yZero);
+          pctx.lineTo(W - padX, yZero);
+          pctx.stroke();
+        }
+
+        // Envolvente min/max por columna de píxel para no perder flancos en 60k muestras
+        const binsMin = new Float64Array(plotW).fill(Infinity);
+        const binsMax = new Float64Array(plotW).fill(-Infinity);
+        const nPts = wf.times.length;
+        for (let i = 0; i < nPts; i++) {
+          const bx = Math.min(plotW - 1, Math.max(0, Math.floor(((wf.times[i] - t0) / spanT) * (plotW - 1))));
+          const val = wf.values[i];
+          if (val < binsMin[bx]) binsMin[bx] = val;
+          if (val > binsMax[bx]) binsMax[bx] = val;
+        }
+        pctx.strokeStyle = isVoltage ? '#22d3ee' : '#60a5fa';
+        pctx.lineWidth = 1.25;
+        pctx.beginPath();
+        let started = false;
+        for (let bx = 0; bx < plotW; bx++) {
+          if (binsMin[bx] === Infinity) continue;
+          const x = padX + bx;
+          const yHi = padY + plotH * (1 - (binsMax[bx] - yMin) / spanY);
+          const yLo = padY + plotH * (1 - (binsMin[bx] - yMin) / spanY);
+          if (!started) {
+            pctx.moveTo(x, yLo);
+            started = true;
+          } else {
+            pctx.lineTo(x, yLo);
+          }
+          if (Math.abs(yHi - yLo) > 0.5) pctx.lineTo(x, yHi);
+        }
+        pctx.stroke();
+      }
+      csvBox.appendChild(prevCanvas);
+
+      // Botón rápido para ajustar el tiempo de simulación transitoria a la duración del CSV
+      if (m.duration > 0) {
+        const btnFitSim = document.createElement('button');
+        btnFitSim.type = 'button';
+        btnFitSim.className = 'w-full px-2 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-lab-border text-slate-200 text-[10.5px] transition';
+        const targetStop = Math.max(m.tEnd, m.duration);
+        btnFitSim.textContent = `Ajustar tStop (.TRAN) a ${formatSI(targetStop, 's', 3)}`;
+        btnFitSim.addEventListener('click', () => {
+          document.getElementById('simAnalysisType').value = 'TRAN';
+          document.getElementById('tranStop').value = formatSpiceCompact(targetStop);
+          updateSimParamVisibility();
+          updateTopologyAndNetlist();
+          if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+          showToast(`Duración .TRAN ajustada a ${document.getElementById('tranStop').value}s`);
+        });
+        csvBox.appendChild(btnFitSim);
+      }
+    } else {
+      const emptyWarn = document.createElement('div');
+      emptyWarn.className = 'rounded bg-amber-500/15 border border-amber-500/40 px-2 py-1.5 text-[10.5px] text-amber-200 leading-snug';
+      if (comp.props.csvOmittedInShare) {
+        emptyWarn.textContent = comp.props.csvFile
+          ? `Este enlace no incluye el CSV original (${comp.props.csvFile}). Cárgalo aquí o arrastra el archivo.`
+          : 'Este enlace no incluye los datos CSV. Carga el archivo .csv aquí o arrástralo.';
+      } else {
+        emptyWarn.textContent = 'Sin archivo CSV cargado. Pulsa el botón o arrastra un .csv aquí (mientras tanto genera el valor de Offset).';
+      }
+      csvBox.appendChild(emptyWarn);
+    }
+
+    fieldsBox.appendChild(csvBox);
+
+    if (wf.hasData && wf.channels.length > 1) {
+      addField('Columna / Canal CSV', 'csvChannel', 'select', wf.channels.map(c => ({
+        val: c.name,
+        label: c.unit ? `${c.name} [${c.unit}]` : c.name
+      })));
+    }
+
+    addField('Modo temporal', 'csvTimeMode', 'select', [
+      { val: 'shift_zero', label: 'Desplazar inicio a t = 0' },
+      { val: 'from_trigger', label: 'Desde trigger (t ≥ 0)' },
+      { val: 'original', label: 'Tiempo original del CSV' }
+    ]);
+    addField(isVoltage ? 'Escala / Multiplicador (V/V)' : 'Escala (A/V o multiplicador)', 'csvScale');
+    addField(`Offset (${unitSym})`, 'csvOffset');
+    addField('Retardo td (s)', 'csvDelay');
+    addField('Al finalizar la señal', 'csvEndMode', 'select', [
+      { val: 'hold', label: 'Mantener último valor' },
+      { val: 'zero', label: 'Volver a 0' },
+      { val: 'repeat', label: 'Repetir en bucle' }
+    ]);
+    addField(`Magnitud AC Bode (${unitSym})`, 'acMag');
   } else if (comp.type === 'SW') {
     addField('Estado del Interruptor', 'state', 'select', [
       { val: 'CLOSED', label: 'Cerrado (ON)' },
@@ -1474,7 +1697,7 @@ function renderPropertyInspector() {
     }
   }
 
-  const nonThermal = ['GND', 'PORT', 'V', 'VAC', 'VPULSE', 'V1P', 'I'];
+  const nonThermal = ['GND', 'PORT', 'V', 'VAC', 'VPULSE', 'V1P', 'VCSV', 'I', 'ICSV'];
   if (!nonThermal.includes(comp.type)) {
     const thermHeader = document.createElement('div');
     thermHeader.className = 'pt-2 mt-2 border-t border-lab-border/80 text-[10px] uppercase tracking-wider font-semibold text-amber-400';
@@ -2984,6 +3207,7 @@ function importCircuitFromJsonText(rawText, fileName = '') {
     ioModal.classList.add('hidden');
     ioModal.classList.remove('flex');
     renderPropertyInspector();
+    refreshSharedCsvBanner();
     updateTopologyAndNetlist();
     updateChannelChips();
     fitSchematicToView();
@@ -3149,7 +3373,31 @@ function showSharedBanner(title) {
   banner.classList.add('flex');
 }
 
+function refreshSharedCsvBanner(forceShow = false) {
+  const banner = document.getElementById('sharedCsvBanner');
+  const textEl = document.getElementById('sharedCsvBannerText');
+  if (!banner || !textEl) return;
+  const info = findCsvSourcesInComponents(APP.components);
+  const pending = info.list.filter(s => !s.hasData && (forceShow || s.omittedInShare));
+  if (pending.length === 0) {
+    banner.classList.add('hidden');
+    banner.classList.remove('flex');
+    return;
+  }
+  const names = pending.map(s => s.csvFile ? `${s.name} (${s.csvFile})` : s.name).join(', ');
+  textEl.textContent = `Este enlace no incluye los archivos CSV. Selecciona y carga por separado: ${names}.`;
+  banner.classList.remove('hidden');
+  banner.classList.add('flex');
+}
+
 document.getElementById('btnCloseSharedBanner')?.addEventListener('click', () => showSharedBanner(''));
+document.getElementById('btnCloseSharedCsvBanner')?.addEventListener('click', () => {
+  const banner = document.getElementById('sharedCsvBanner');
+  if (banner) {
+    banner.classList.add('hidden');
+    banner.classList.remove('flex');
+  }
+});
 
 async function loadFromCurrentUrlLocation() {
   const parsedLoc = parseShareLocation({
@@ -3187,12 +3435,18 @@ async function loadFromCurrentUrlLocation() {
       if (payload.sim) applySimSettings(payload.sim);
       if (payload.view) setViewMode(payload.view);
       showSharedBanner(payload.title || '');
+      refreshSharedCsvBanner(true);
       renderPropertyInspector();
       updateTopologyAndNetlist();
       updateChannelChips();
       fitSchematicToView();
       runSpiceSimulation();
-      showToast(payload.title ? `Circuito cargado: ${payload.title}` : 'Circuito cargado desde enlace');
+      const csvInfo = findCsvSourcesInComponents(APP.components);
+      if (csvInfo.missingData > 0) {
+        showToast(`Circuito cargado. Carga manualmente el CSV en ${csvInfo.missingData} fuente(s) CSV`, true);
+      } else {
+        showToast(payload.title ? `Circuito cargado: ${payload.title}` : 'Circuito cargado desde enlace');
+      }
       return true;
     } catch (err) {
       showToast(`No se pudo abrir el enlace: ${err.message}`, true);
@@ -3231,6 +3485,19 @@ async function refreshShareModalUrl() {
   document.getElementById('shareUrlOutput').value = lastGeneratedShareUrl;
   const modCount = customLib ? customLib.split(/\r?\n/).filter(l => /^\.(MODEL|SUBCKT)\b/i.test(l.trim())).length : 0;
   document.getElementById('shareUrlInfo').textContent = `${lastGeneratedShareUrl.length} chars${modCount ? ` · ${modCount} modelo(s) custom` : ''}`;
+
+  const csvWarnBox = document.getElementById('shareCsvWarning');
+  if (csvWarnBox) {
+    const csvInfo = findCsvSourcesInComponents(APP.components);
+    if (csvInfo.total > 0) {
+      const refs = csvInfo.list.map(s => s.csvFile ? `${s.name} (${s.csvFile})` : s.name).join(', ');
+      csvWarnBox.textContent = `⚠ Aviso: Los datos de las fuentes CSV (${refs}) NO se incluyen en el enlace URL. Quien abra este enlace deberá cargar el archivo .csv por separado. Si quieres guardar el circuito completo con las señales CSV, usa "Descargar JSON".`;
+      csvWarnBox.classList.remove('hidden');
+    } else {
+      csvWarnBox.classList.add('hidden');
+      csvWarnBox.textContent = '';
+    }
+  }
 }
 
 function openShareModal() {
