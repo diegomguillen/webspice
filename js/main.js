@@ -16,6 +16,7 @@ import { initComponentStudio } from './component-studio.js';
 import { formatSpiceCompact } from './component-studio-math.js';
 import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
 import { buildCsvWaveform } from './csv-source.js';
+import { analyzeTransientSignal, formatSignalAdvisorReport } from './signal-advisor.js';
 import {
   encodeSharePayload,
   decodeSharePayload,
@@ -3844,6 +3845,215 @@ function setupOptimizerModal() {
 }
 
 setupOptimizerModal();
+
+function setupSignalAdvisorModal() {
+  const btnOpen = document.getElementById('btnSignalAdvisor');
+  const modal = document.getElementById('signalAdvisorModal');
+  const btnClose = document.getElementById('btnCloseSignalAdvisor');
+  const btnDone = document.getElementById('btnDoneSignalAdvisor');
+  const btnCopy = document.getElementById('btnCopyAdvReport');
+  const chSelect = document.getElementById('advChannelSelect');
+  const rangeSelect = document.getElementById('advRangeSelect');
+  const baseRInput = document.getElementById('advBaseRInput');
+  const errBox = document.getElementById('advErrorBox');
+  const contentBox = document.getElementById('advContent');
+  const summaryBox = document.getElementById('advSummaryBox');
+  const stepHintBox = document.getElementById('advStepHint');
+  const sigMetricsEl = document.getElementById('advSignalMetrics');
+  const noiseMetricsEl = document.getElementById('advNoiseMetrics');
+  const filterCardsEl = document.getElementById('advFilterCards');
+
+  if (!btnOpen || !modal) return;
+
+  let lastReportText = '';
+
+  const closeModal = () => {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  };
+
+  const getMinCsvDtInCircuit = () => {
+    let minDt = Infinity;
+    for (const c of APP.components) {
+      if (c.type !== 'VCSV' && c.type !== 'ICSV') continue;
+      const wf = buildCsvWaveform(c.props);
+      if (wf.hasData && wf.meta.dt > 0 && wf.meta.dt < minDt) {
+        minDt = wf.meta.dt;
+      }
+    }
+    return Number.isFinite(minDt) ? minDt : null;
+  };
+
+  const runAnalysisView = () => {
+    errBox.classList.add('hidden');
+    contentBox.classList.add('hidden');
+    lastReportText = '';
+
+    if (!APP.simResult || APP.simResult.type !== 'TRAN' || !APP.simResult.xAxis?.length) {
+      errBox.textContent = 'Ejecuta primero una simulación Transitoria (.TRAN) con al menos una sonda activa.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    evaluateMathProbes(APP.simResult, APP.probes);
+    const probe = APP.probes.find(p => p.id === chSelect.value) || APP.probes.find(p => p.visible !== false);
+    if (!probe) {
+      errBox.textContent = 'Coloca al menos una sonda en el circuito para analizar su señal.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    const tKey = probe.traceKey || probe.nodeName;
+    const rawY = APP.simResult.traces?.[tKey];
+    const rawT = APP.simResult.xAxis;
+    if (!rawY || rawY.length < 10) {
+      errBox.textContent = `La sonda "${probe.label || tKey}" no tiene suficientes muestras en la simulación actual.`;
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    let iStart = 0;
+    let iEnd = rawT.length - 1;
+    if (rangeSelect.value === 'zoom') {
+      const f0 = Math.max(0, Math.min(0.99, APP.scope.xStartFrac ?? 0));
+      const f1 = Math.max(f0 + 0.01, Math.min(1, APP.scope.xEndFrac ?? 1));
+      iStart = Math.floor(f0 * (rawT.length - 1));
+      iEnd = Math.max(iStart + 1, Math.ceil(f1 * (rawT.length - 1)));
+    }
+
+    const sliceT = rawT.slice(iStart, iEnd + 1);
+    const sliceY = rawY.slice(iStart, iEnd + 1);
+    const baseR = parseSpiceValue(baseRInput.value.trim() || '1k');
+    const unit = probe.kind === 'M'
+      ? (probe.unit || '')
+      : (probe.unit || (probe.kind === 'I' ? 'A' : probe.kind === 'P' ? 'W' : probe.kind === 'T' ? '°C' : 'V'));
+
+    const res = analyzeTransientSignal(sliceT, sliceY, {
+      baseR: Number.isFinite(baseR) && baseR > 0 ? baseR : 1000,
+      unit,
+      csvMinDt: getMinCsvDtInCircuit()
+    });
+
+    if (!res.ok) {
+      errBox.textContent = res.error || 'No se pudo analizar la señal.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    const probeLabel = probe.label || (probe.kind === 'V' ? `V(${probe.nodeName})` : tKey);
+    lastReportText = formatSignalAdvisorReport(probeLabel, res);
+
+    summaryBox.textContent = res.summary;
+    if (res.stepHint) {
+      stepHintBox.textContent = `💡 ${res.stepHint}`;
+      stepHintBox.classList.remove('hidden');
+    } else {
+      stepHintBox.classList.add('hidden');
+    }
+
+    const row = (k, v, cls = 'text-white') =>
+      `<div class="flex justify-between gap-2"><span class="text-slate-400">${k}</span><span class="${cls} font-semibold text-right">${v}</span></div>`;
+
+    const sigRows = [
+      row('Nivel bajo / alto:', `${formatSI(res.levels.vLow, unit, 3)} / ${formatSI(res.levels.vHigh, unit, 3)}`),
+      row('Excursión útil:', formatSI(res.levels.swing, unit, 3)),
+      row('Subida t_r (10→90%):', res.timing.riseTime ? formatSI(res.timing.riseTime, 's', 3) : '—', 'text-cyan-300'),
+      row('Bajada t_f (90→10%):', res.timing.fallTime ? formatSI(res.timing.fallTime, 's', 3) : '—', 'text-cyan-300'),
+      row('Ancho de banda f_sig:', res.timing.fSig > 0 ? `≈ ${formatSI(res.timing.fSig, 'Hz', 2)}` : 'DC / muy lenta', 'text-emerald-300')
+    ];
+    if (res.timing.fFundamental) {
+      sigRows.push(row('Frec. fundamental:', formatSI(res.timing.fFundamental, 'Hz', 2)));
+    }
+    sigMetricsEl.innerHTML = sigRows.join('');
+
+    const noiseRows = [];
+    if (res.noise.vppLow !== null) {
+      noiseRows.push(row('Ruido zona baja:', `${formatSI(res.noise.vppLow, unit, 2)}pp`, 'text-amber-300'));
+    }
+    if (res.noise.vppHigh !== null) {
+      noiseRows.push(row('Ruido zona alta:', `${formatSI(res.noise.vppHigh, unit, 2)}pp`, 'text-amber-300'));
+    }
+    if (res.noise.vppLow === null && res.noise.vppHigh === null) {
+      noiseRows.push(row('Ruido estimado:', `${formatSI(res.noise.vppWorst, unit, 2)}pp`, 'text-amber-300'));
+    }
+    noiseRows.push(row('Ruido RMS:', formatSI(res.noise.rms, unit, 2)));
+    noiseRows.push(row('Picos detectados:', `${res.noise.spikeCount} (ancho ~${formatSI(res.noise.typicalSpikeWidth, 's', 2)})`));
+    noiseRows.push(row('Salto máx. Δy:', formatSI(res.noise.maxStep, unit, 2)));
+    if (res.noise.snrDb !== null) {
+      noiseRows.push(row('SNR estimado:', `${res.noise.snrDb.toFixed(1)} dB`, res.noise.snrDb >= 35 ? 'text-emerald-300' : 'text-amber-300'));
+    }
+    noiseMetricsEl.innerHTML = noiseRows.join('');
+
+    filterCardsEl.innerHTML = '';
+    res.recommendations.forEach(rec => {
+      const isRec = rec.id === 'recommended';
+      const card = document.createElement('div');
+      card.className = `rounded-xl p-3 border flex flex-col justify-between gap-2 ${
+        isRec
+          ? 'bg-emerald-500/10 border-emerald-400/60'
+          : 'bg-[#070a10] border-lab-border'
+      }`;
+      const redTxt = Number.isFinite(rec.reductionFactor) && rec.reductionFactor > 1.05
+        ? `(${rec.reductionFactor.toFixed(1)}× menos)`
+        : '';
+      const trDeltaTxt = (rec.riseTime && res.timing.riseTime)
+        ? `${formatSI(rec.riseTime, 's', 3)} (${((rec.riseTime / res.timing.riseTime - 1) * 100 >= 0 ? '+' : '')}${((rec.riseTime / res.timing.riseTime - 1) * 100).toFixed(1)}%)`
+        : (rec.riseTime ? formatSI(rec.riseTime, 's', 3) : '—');
+      card.innerHTML = `
+        <div class="space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-wider ${isRec ? 'text-emerald-300' : 'text-cyan-300'}">${rec.label}</div>
+          <div class="font-mono text-xs font-bold text-white">${rec.topology}</div>
+          <div class="font-mono text-[10.5px] text-slate-300">f_c ≈ <span class="text-cyan-300">${formatSI(rec.fcHz, 'Hz', 2)}</span></div>
+        </div>
+        <div class="border-t border-lab-border/70 pt-1.5 font-mono text-[10.5px] space-y-0.5">
+          <div class="text-slate-400">Ruido residual: <span class="text-emerald-300 font-semibold">${formatSI(rec.residualVpp, unit, 2)}pp</span> <span class="text-slate-400">${redTxt}</span></div>
+          ${res.timing.riseTime ? `<div class="text-slate-400">Nueva subida t_r: <span class="text-slate-200">${trDeltaTxt}</span></div>` : ''}
+        </div>
+      `;
+      filterCardsEl.appendChild(card);
+    });
+
+    contentBox.classList.remove('hidden');
+  };
+
+  btnOpen.addEventListener('click', () => {
+    chSelect.innerHTML = '';
+    const probes = APP.probes.filter(p => p.visible !== false);
+    const list = probes.length > 0 ? probes : APP.probes;
+    list.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      const tKey = p.traceKey || p.nodeName;
+      opt.textContent = p.label || (p.kind === 'V' ? `V(${p.nodeName})` : tKey);
+      chSelect.appendChild(opt);
+    });
+    const isZoomed = (APP.scope.xStartFrac ?? 0) > 0.001 || (APP.scope.xEndFrac ?? 1) < 0.999;
+    rangeSelect.value = isZoomed ? 'zoom' : 'full';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    runAnalysisView();
+  });
+
+  btnClose?.addEventListener('click', closeModal);
+  btnDone?.addEventListener('click', closeModal);
+  modal.addEventListener('click', e => {
+    if (e.target === modal) closeModal();
+  });
+  chSelect.addEventListener('change', runAnalysisView);
+  rangeSelect.addEventListener('change', runAnalysisView);
+  baseRInput.addEventListener('change', runAnalysisView);
+  btnCopy?.addEventListener('click', async () => {
+    if (!lastReportText) return;
+    try {
+      await navigator.clipboard.writeText(lastReportText);
+      showToast('Informe de señal y filtro copiado al portapapeles');
+    } catch {
+      showToast('No se pudo copiar al portapapeles', true);
+    }
+  });
+}
+
+setupSignalAdvisorModal();
 
 window.addEventListener('hashchange', loadFromCurrentUrlLocation);
 window.addEventListener('resize', resizeCanvases);

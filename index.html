@@ -310,6 +310,9 @@
               <button id="btnAddMathProbe" type="button" title="Crear nuevo canal matemático (fórmulas entre trazas y nodos)" class="px-2 py-0.5 rounded-full bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/50 text-[11px] font-mono font-semibold text-fuchsia-300 flex items-center gap-1 whitespace-nowrap transition">
                 <span>+ Math</span>
               </button>
+              <button id="btnSignalAdvisor" type="button" title="Analizar ancho de banda útil, ruido/picos y recomendar filtro RC sobre una traza .TRAN" class="px-2 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/50 text-[11px] font-mono font-semibold text-emerald-300 flex items-center gap-1 whitespace-nowrap transition">
+                <span>⚡ Analizar / Filtro</span>
+              </button>
             </div>
           </div>
 
@@ -1164,27 +1167,100 @@
   </div>
 </div>
 
+<!-- MODAL ASISTENTE DE SEÑAL, RUIDO Y DISEÑO DE FILTROS -->
+<div id="signalAdvisorModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+  <div class="bg-lab-panel border border-lab-border rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-lab-border flex items-center justify-between bg-lab-surface/60">
+      <div class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+        <h3 class="font-bold text-white text-sm">Asistente de Señal, Ruido y Filtro (.TRAN)</h3>
+      </div>
+      <button id="btnCloseSignalAdvisor" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+    </div>
+
+    <div class="p-5 overflow-y-auto space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div>
+          <label class="block text-[11px] text-slate-300 mb-1">Canal / Sonda a analizar</label>
+          <select id="advChannelSelect" class="w-full bg-[#070a10] border border-lab-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-emerald-400 focus:outline-none"></select>
+        </div>
+        <div>
+          <label class="block text-[11px] text-slate-300 mb-1">Rango temporal</label>
+          <select id="advRangeSelect" class="w-full bg-[#070a10] border border-lab-border rounded-lg px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none">
+            <option value="full">Traza completa</option>
+            <option value="zoom">Ventana visible (zoom actual)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] text-slate-300 mb-1">Resistencia base R (Ω)</label>
+          <input id="advBaseRInput" type="text" value="1k" placeholder="1k" class="w-full bg-[#070a10] border border-lab-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-emerald-400 focus:outline-none">
+        </div>
+      </div>
+
+      <div id="advErrorBox" class="hidden rounded-lg bg-red-500/15 border border-red-500/40 px-3 py-2 text-xs text-red-200"></div>
+
+      <div id="advContent" class="space-y-3.5 hidden">
+        <div id="advSummaryBox" class="rounded-xl bg-emerald-500/10 border border-emerald-500/35 px-3.5 py-2.5 text-xs text-emerald-100 leading-relaxed"></div>
+
+        <div id="advStepHint" class="hidden rounded-lg bg-amber-500/15 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-200 leading-snug"></div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="rounded-xl bg-[#070a10] border border-lab-border p-3 space-y-1.5">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">Señal Útil Detectada</div>
+            <div id="advSignalMetrics" class="font-mono text-[11px] text-slate-200 space-y-1"></div>
+          </div>
+          <div class="rounded-xl bg-[#070a10] border border-lab-border p-3 space-y-1.5">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-amber-400">Ruido y Picos</div>
+            <div id="advNoiseMetrics" class="font-mono text-[11px] text-slate-200 space-y-1"></div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-[11px] font-semibold text-slate-200">Filtros Pasa Bajos Sugeridos (valores comerciales E12 · simulados sobre tu traza)</div>
+          </div>
+          <div id="advFilterCards" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5"></div>
+          <div class="text-[10.5px] text-slate-400 leading-snug">
+            Montaje RC: conecta <span class="font-mono text-slate-200">R</span> en serie con la salida de la fuente y <span class="font-mono text-slate-200">C</span> del nodo de salida a <span class="font-mono text-slate-200">GND</span>. Procura que <span class="font-mono text-slate-200">R</span> sea al menos 10× menor que la carga conectada (o usa un seguidor con OpAmp).
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="px-5 py-3 border-t border-lab-border bg-lab-surface/40 flex items-center justify-between gap-2">
+      <button id="btnCopyAdvReport" type="button" class="px-3 py-1.5 rounded-lg bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300 text-xs font-medium transition">
+        Copiar informe
+      </button>
+      <button id="btnDoneSignalAdvisor" type="button" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+        Entendido
+      </button>
+    </div>
+  </div>
+</div>
+
 <script type="importmap">
 {
   "imports": {
-    "./js/utils.js": "./js/utils.js?v=20261216e",
-    "./js/state.js": "./js/state.js?v=20261216e",
-    "./js/components.js": "./js/components.js?v=20261216e",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261216e",
-    "./js/solver.js": "./js/solver.js?v=20261216e",
-    "./js/topology.js": "./js/topology.js?v=20261216e",
-    "./js/schematic.js": "./js/schematic.js?v=20261216e",
-    "./js/math-channel.js": "./js/math-channel.js?v=20261216e",
-    "./js/scope.js": "./js/scope.js?v=20261216e",
-    "./js/presets.js": "./js/presets.js?v=20261216e",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261216e",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261216e",
-    "./js/share-link.js": "./js/share-link.js?v=20261216e",
-    "./js/optimizer.js": "./js/optimizer.js?v=20261216e",
-    "./js/main.js": "./js/main.js?v=20261216e"
+    "./js/utils.js": "./js/utils.js?v=20261216f",
+    "./js/state.js": "./js/state.js?v=20261216f",
+    "./js/components.js": "./js/components.js?v=20261216f",
+    "./js/csv-source.js": "./js/csv-source.js?v=20261216f",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261216f",
+    "./js/solver.js": "./js/solver.js?v=20261216f",
+    "./js/topology.js": "./js/topology.js?v=20261216f",
+    "./js/schematic.js": "./js/schematic.js?v=20261216f",
+    "./js/math-channel.js": "./js/math-channel.js?v=20261216f",
+    "./js/scope.js": "./js/scope.js?v=20261216f",
+    "./js/signal-advisor.js": "./js/signal-advisor.js?v=20261216f",
+    "./js/presets.js": "./js/presets.js?v=20261216f",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261216f",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261216f",
+    "./js/share-link.js": "./js/share-link.js?v=20261216f",
+    "./js/optimizer.js": "./js/optimizer.js?v=20261216f",
+    "./js/main.js": "./js/main.js?v=20261216f"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261216e"></script>
+<script type="module" src="./js/main.js?v=20261216f"></script>
 </body>
 </html>
