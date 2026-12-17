@@ -7,6 +7,7 @@ import { APP, getAmbientTempC } from './state.js';
 import { getComponentWorldPins, buildThermalPassiveElement, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
 import { createPrimitiveExpander, collectSubcktDependencies } from './spice-parser.js';
 import { buildCsvWaveform, buildCsvIvCurve, sampleWaveformForNetlist } from './csv-source.js';
+import { resolveWurthCapFromProps } from './wurth-caps.js';
 
 export function getNodeAtWorldPoint(wx, wy) {
   const k = pointKey(wx, wy);
@@ -425,6 +426,9 @@ export function updateTopologyAndNetlist() {
     } else if (c.type === 'C') {
       const esrNote = p.esr && parseSpiceValue(p.esr) > 0 ? ` ; ESR=${p.esr}` : '';
       lines.push(`${spiceCardName('C', c.name)} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
+    } else if (c.type === 'CWURTH') {
+      const cap = resolveWurthCapFromProps(p);
+      lines.push(`${spiceSubcktName(c.name)} ${n[0]} ${n[1]} WCAP_${cap.mpn} ; ${cap.series} ${cap.pkg} C=${cap.cLabel.replace(/\s+/g, '')} ESR=${cap.esr} ESL=${cap.esl}`);
     } else if (c.type === 'L') {
       lines.push(`${spiceCardName('L', c.name)} ${n[0]} ${n[1]} ${p.value || '100u'} ; ESR=${p.esr || '0.1'} ISAT=${p.isat || '2.0'} MODEL=${p.model || 'IND_100uH_STD'}`);
     } else if (c.type === 'TRACE') {
@@ -570,6 +574,26 @@ export function updateTopologyAndNetlist() {
     });
   }
 
+  const usedWurthCaps = new Map();
+  for (const c of APP.components) {
+    if (c.type === 'CWURTH') {
+      const cap = resolveWurthCapFromProps(c.props);
+      if (!usedWurthCaps.has(cap.mpn)) usedWurthCaps.set(cap.mpn, cap);
+    }
+  }
+  if (usedWurthCaps.size > 0) {
+    lines.push('');
+    lines.push('* Subcircuitos Würth Elektronik (WCAP)');
+    usedWurthCaps.forEach(cap => {
+      lines.push(`.SUBCKT WCAP_${cap.mpn} 1 2 ; ${cap.series} (${cap.pkg})`);
+      lines.push(`Rser 1 3 ${cap.esr}`);
+      lines.push(`Lser 2 4 ${cap.esl}`);
+      lines.push(`C1 3 4 ${cap.c}`);
+      lines.push(`Rpar 3 4 ${cap.rpar}`);
+      lines.push(`.ENDS WCAP_${cap.mpn}`);
+    });
+  }
+
   if (typeof document !== 'undefined') {
     const simType = document.getElementById('simAnalysisType').value;
     lines.push('');
@@ -644,6 +668,17 @@ export function buildCircuitElementsFromSchematic() {
       if (sub) expandSubcktElement(c.name, nodes, sub, p.subcktParams || {});
     } else if (c.type === 'C') {
       elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), esr: Math.max(0, parseSpiceValue(p.esr || '0')), vPrev: 0, iPrev: 0 });
+    } else if (c.type === 'CWURTH') {
+      const cap = resolveWurthCapFromProps(p);
+      const nA = ensureInternalNode(`${c.name}__wcap_a`);
+      const nB = ensureInternalNode(`${c.name}__wcap_b`);
+      elements.push({ type: 'R', name: `${c.name}_Rser`, subcktOwner: c.name, n1: nodes[0], n2: nA, val: Math.max(1e-5, cap.esr) });
+      elements.push({ type: 'C', name: `${c.name}_C1`, subcktOwner: c.name, n1: nA, n2: nB, val: Math.max(1e-15, cap.c), esr: 0, vPrev: 0, iPrev: 0 });
+      elements.push({ type: 'R', name: `${c.name}_Rpar`, subcktOwner: c.name, n1: nA, n2: nB, val: Math.max(1e3, cap.rpar) });
+      elements.push({
+        type: 'L', name: `${c.name}_Lser`, subcktOwner: c.name, n1: nB, n2: nodes[1],
+        val: Math.max(1e-12, cap.esl), esr: 0, isat: 1e9, branch: branchCount++, iPrev: 0, vPrev: 0
+      });
     } else if (c.type === 'L') {
       elements.push({
         type: 'L', name: c.name, n1: nodes[0], n2: nodes[1],

@@ -145,6 +145,7 @@ export const SCHEMATIC_SHORTCUTS = {
   dt: { kind: 'place', target: 'TVS', label: 'DT' },
   r: { kind: 'place', target: 'R', label: 'R' },
   c: { kind: 'place', target: 'C', label: 'C' },
+  cw: { kind: 'place', target: 'CWURTH', label: 'CW' },
   l: { kind: 'place', target: 'L', label: 'L' },
   pi: { kind: 'place', target: 'TRACE', label: 'PI' },
   vi: { kind: 'place', target: 'VIA', label: 'VI' },

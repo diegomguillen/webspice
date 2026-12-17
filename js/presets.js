@@ -714,5 +714,48 @@ export const PRESET_CIRCUITS = {
         text: '2) RIPPLE CURRENT DEL CONDENSADOR (C1–C2 RMS)\n• En I_ripple(C_filt), el RMS global (~1.70 A) está inflado\n  por el inrush inicial.\n• Con Cursores activos (C1=25 ms, C2=75 ms = 5 ciclos 100 Hz)\n  lee "C1–C2 RMS" ≈ 0.95 Arms (o haz zoom en régimen permanente).\n• V_bus_DC ≈ 27.4–31.3 Vdc (~3.9 Vpp) con carga LD1 = 500 mA.'
       }
     ]
+  },
+
+  wurth_mlcc_vs_elec: {
+    simType: 'AC',
+    acStart: '100',
+    acStop: '100Meg',
+    acPoints: 40,
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac_RF', x: -220, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '1', sinFreq: '100k' } },
+      { id: 'c2', type: 'R', name: 'R_mlcc', x: -80, y: -80, rotation: 0, props: { value: '10' } },
+      { id: 'c3', type: 'CWURTH', name: 'CW_MLCC', x: 60, y: -40, rotation: 90, props: { mpn: '885012107004', filterKind: 'MLCC', filterApp: 'bypass', filterPkg: 'SMD 0805', filterQuery: '' } },
+      { id: 'c4', type: 'R', name: 'R_elec', x: -80, y: 80, rotation: 0, props: { value: '10' } },
+      { id: 'c5', type: 'CWURTH', name: 'CW_ELEC', x: 60, y: 120, rotation: 90, props: { mpn: '860010372001', filterKind: 'ELEC', filterApp: 'general', filterPkg: 'THT Radial', filterQuery: '' } },
+      { id: 'c6', type: 'GND', name: 'GND1', x: -220, y: 60, rotation: 0, props: {} },
+      { id: 'c7', type: 'GND', name: 'GND2', x: 60, y: 20, rotation: 0, props: {} },
+      { id: 'c8', type: 'GND', name: 'GND3', x: 60, y: 180, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -220, y1: -40, x2: -160, y2: -40 },
+      { id: 'w2', x1: -160, y1: -80, x2: -160, y2: 80 },
+      { id: 'w3', x1: -160, y1: -80, x2: -120, y2: -80 },
+      { id: 'w4', x1: -160, y1: 80, x2: -120, y2: 80 },
+      { id: 'w5', x1: -40, y1: -80, x2: 60, y2: -80 },
+      { id: 'w6', x1: -40, y1: 80, x2: 60, y2: 80 }
+    ],
+    probes: [
+      { id: 'p1', x: 10, y: -80, kind: 'V', unit: 'V', nodeName: 'N002', color: '#00e5ff', label: 'Vout_MLCC_10u', labelDx: -10, labelDy: -34, visible: true },
+      { id: 'p2', x: 10, y: 80, kind: 'V', unit: 'V', nodeName: 'N003', color: '#f59e0b', label: 'Vout_ELEC_10u', labelDx: -10, labelDy: -34, visible: true }
+    ],
+    notes: [
+      {
+        id: 'n_w_mlcc',
+        x: 130,
+        y: -115,
+        text: 'RAMA SUPERIOR — MLCC WÜRTH 10 µF (WCAP-CSGP)\n• MPN: 885012107004 (SMD 0805, no polarizado)\n• ESR = 3.21 mΩ · ESL = 0.38 nH · SRF ≈ 2.57 MHz\n• Sigue atenuando hasta ~-70 dB en su SRF (2.57 MHz).'
+      },
+      {
+        id: 'n_w_elec',
+        x: 130,
+        y: 55,
+        text: 'RAMA INFERIOR — ELECTROLÍTICO WÜRTH 10 µF (WCAP-ATG8)\n• MPN: 860010372001 (THT Radial, polarizado +)\n• ESR = 2.49 Ω (775× mayor) · ESL = 4.11 nH · SRF ≈ 785 kHz\n• Por encima de ~10 kHz choca contra su suelo de ESR (~-14 dB)\n  y por encima de su SRF se vuelve inductivo y deja pasar el ruido.'
+      }
+    ]
   }
 };

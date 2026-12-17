@@ -18,6 +18,13 @@ import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
 import { buildCsvWaveform, buildCsvIvCurve } from './csv-source.js';
 import { analyzeTransientSignal, formatSignalAdvisorReport } from './signal-advisor.js';
 import {
+  WURTH_KINDS,
+  WURTH_APPLICATIONS,
+  resolveWurthCapFromProps,
+  filterWurthCapacitors,
+  getAvailableWurthPackages
+} from './wurth-caps.js';
+import {
   encodeSharePayload,
   decodeSharePayload,
   extractUsedCustomLibraryText,
@@ -480,7 +487,7 @@ function buildComponentPalette() {
     btn.title = `${def.label} (${def.category})${def.shortcut ? ` [${def.shortcut}]` : ''}`;
     btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
     btn.innerHTML = `
-      <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:${def.color}; border-color:${def.color}55; background:${def.color}15">
+      <span class="w-9 h-6 px-1 rounded flex items-center justify-center font-mono text-[9.5px] leading-none font-bold shrink-0 border" style="color:${def.color}; border-color:${def.color}55; background:${def.color}15">
         ${def.short.slice(0, 4)}
       </span>
       <div class="hidden sm:block overflow-hidden flex-1 min-w-0">
@@ -509,7 +516,7 @@ function buildComponentPalette() {
       btn.title = `${s.name} (.SUBCKT · ${s.pins.length} pines)`;
       btn.className = 'tool-btn w-full p-2 rounded-lg border border-transparent hover:bg-lab-surface flex items-center gap-2.5 text-left transition';
       btn.innerHTML = `
-        <span class="w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-bold shrink-0 border" style="color:#a855f7; border-color:#a855f755; background:#a855f715">
+        <span class="w-9 h-6 px-1 rounded flex items-center justify-center font-mono text-[9.5px] leading-none font-bold shrink-0 border" style="color:#a855f7; border-color:#a855f755; background:#a855f715">
           IC
         </span>
         <div class="hidden sm:block overflow-hidden">
@@ -1198,6 +1205,179 @@ function renderPropertyInspector() {
       if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
       showToast(`ESR calculada: ${comp.props.esr} Ω`);
     });
+  } else if (comp.type === 'CWURTH') {
+    const activeCap = resolveWurthCapFromProps(comp.props);
+    const kindInfo = WURTH_KINDS.find(k => k.id === activeCap.kind);
+    const appLabels = (activeCap.apps || [])
+      .map(aId => WURTH_APPLICATIONS.find(a => a.id === aId)?.label)
+      .filter(Boolean)
+      .join(' · ');
+
+    // 1) Ficha destacada del condensador Würth actualmente simulado (MPN bien visible)
+    const specCard = document.createElement('div');
+    specCard.className = 'rounded-xl border border-rose-500/40 bg-rose-500/10 p-2.5 space-y-1.5';
+    specCard.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[9.5px] uppercase tracking-wider text-rose-300 font-semibold">MPN Würth Elektronik</div>
+          <div class="font-mono text-sm font-bold text-white select-all">${activeCap.mpn}</div>
+        </div>
+        <button type="button" id="btnCopyWurthMpn" class="px-2 py-1 rounded bg-lab-panel hover:bg-slate-800 border border-rose-400/40 text-rose-200 text-[10px] font-medium shrink-0 transition" title="Copiar referencia MPN">
+          Copiar MPN
+        </button>
+      </div>
+      <div class="text-[10.5px] text-slate-200 leading-tight">
+        <span class="font-mono font-semibold text-rose-200">${activeCap.series}</span> · ${activeCap.pkg} ·
+        <span class="${activeCap.polarized ? 'text-amber-300' : 'text-cyan-300'}">${activeCap.polarized ? 'Polarizado (+)' : 'No polarizado'}</span>
+      </div>
+      <div class="text-[10px] text-slate-400 leading-tight">${kindInfo?.label || activeCap.kind} — ${activeCap.desc}</div>
+      ${appLabels ? `<div class="text-[9.5px] text-emerald-300/90 leading-tight">Uso: ${appLabels}</div>` : ''}
+      <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-rose-500/25 font-mono text-[10.5px]">
+        <div class="bg-[#070a10] rounded px-2 py-1"><span class="text-slate-400">C:</span> <span class="text-white font-semibold">${activeCap.cLabel}</span></div>
+        <div class="bg-[#070a10] rounded px-2 py-1"><span class="text-slate-400">ESR:</span> <span class="text-amber-300 font-semibold">${formatSI(activeCap.esr, 'Ω', 2)}</span></div>
+        <div class="bg-[#070a10] rounded px-2 py-1"><span class="text-slate-400">ESL:</span> <span class="text-cyan-300 font-semibold">${formatSI(activeCap.esl, 'H', 2)}</span></div>
+        <div class="bg-[#070a10] rounded px-2 py-1"><span class="text-slate-400">SRF:</span> <span class="text-emerald-300 font-semibold">${activeCap.srfHz ? formatSI(activeCap.srfHz, 'Hz', 2) : '—'}</span></div>
+      </div>
+      <div class="text-[9.5px] font-mono text-slate-400">Rpar (aislamiento): ${formatSI(activeCap.rpar, 'Ω', 2)}</div>
+    `;
+    specCard.querySelector('#btnCopyWurthMpn')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(activeCap.mpn);
+        showToast(`MPN copiado: ${activeCap.mpn}`);
+      } catch {
+        showToast(`MPN: ${activeCap.mpn}`);
+      }
+    });
+    fieldsBox.appendChild(specCard);
+
+    // 2) Filtros combinables (Familia / Aplicación / Encapsulado / Búsqueda)
+    const filterBox = document.createElement('div');
+    filterBox.className = 'rounded-lg border border-lab-border bg-[#070a10] p-2.5 space-y-2';
+    filterBox.innerHTML = `<div class="text-[10px] uppercase tracking-wider font-semibold text-cyan-400">Filtrar Catálogo Würth</div>`;
+
+    const curKind = comp.props.filterKind || 'ALL';
+    const curApp = comp.props.filterApp || 'ALL';
+    const availPkgs = getAvailableWurthPackages({ kind: curKind, app: curApp });
+    let curPkg = comp.props.filterPkg || 'ALL';
+    if (curPkg !== 'ALL' && !availPkgs.includes(curPkg)) {
+      curPkg = 'ALL';
+      comp.props.filterPkg = 'ALL';
+    }
+    const curQuery = comp.props.filterQuery || '';
+
+    const makeFilterSelect = (labelText, options, currentVal, onChange) => {
+      const w = document.createElement('div');
+      w.innerHTML = `<label class="block text-[10.5px] text-slate-400 mb-0.5">${labelText}</label>`;
+      const s = document.createElement('select');
+      s.className = 'w-full bg-lab-panel border border-lab-border rounded px-2 py-1 text-[11px] text-white focus:border-cyan-400 focus:outline-none';
+      options.forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.label;
+        if (o.id === currentVal) opt.selected = true;
+        s.appendChild(opt);
+      });
+      s.addEventListener('change', () => onChange(s.value));
+      w.appendChild(s);
+      filterBox.appendChild(w);
+    };
+
+    makeFilterSelect('Familia (Kinds)', WURTH_KINDS, curKind, val => {
+      comp.props.filterKind = val;
+      comp.props.filterPkg = 'ALL';
+      renderPropertyInspector();
+    });
+
+    makeFilterSelect('Aplicación recomendada', WURTH_APPLICATIONS, curApp, val => {
+      comp.props.filterApp = val;
+      comp.props.filterPkg = 'ALL';
+      renderPropertyInspector();
+    });
+
+    const pkgOptions = [
+      { id: 'ALL', label: `Todos los encapsulados (${availPkgs.length})` },
+      ...availPkgs.map(pk => ({ id: pk, label: pk }))
+    ];
+    makeFilterSelect('Encapsulado / Montaje', pkgOptions, curPkg, val => {
+      comp.props.filterPkg = val;
+      renderPropertyInspector();
+    });
+
+    // Búsqueda libre (capacidad p. ej. 10u, 100n, serie PTHR o MPN)
+    const searchWrap = document.createElement('div');
+    searchWrap.innerHTML = `<label class="block text-[10.5px] text-slate-400 mb-0.5">Buscar capacidad, serie o MPN</label>`;
+    const searchInp = document.createElement('input');
+    searchInp.type = 'text';
+    searchInp.value = curQuery;
+    searchInp.placeholder = 'Ej: 10u, 100n, PTHR, 885012...';
+    searchInp.className = 'w-full bg-lab-panel border border-lab-border rounded px-2 py-1 text-[11px] font-mono text-white focus:border-cyan-400 focus:outline-none';
+    searchWrap.appendChild(searchInp);
+    filterBox.appendChild(searchWrap);
+
+    // 3) Selector de referencia Würth (MPN)
+    const selWrap = document.createElement('div');
+    const countLabel = document.createElement('div');
+    countLabel.className = 'flex items-center justify-between text-[10px] text-slate-400 mb-0.5';
+    const partSelect = document.createElement('select');
+    partSelect.className = 'w-full bg-lab-surface border border-rose-500/40 rounded px-2 py-1.5 text-[11px] font-mono text-white focus:border-rose-400 focus:outline-none';
+
+    const MAX_SHOWN = 300;
+    const populateWurthSelect = (qStr) => {
+      const matches = filterWurthCapacitors({ kind: curKind, app: curApp, pkg: curPkg, query: qStr });
+      const shown = matches.slice(0, MAX_SHOWN);
+      const truncated = matches.length > MAX_SHOWN;
+      countLabel.innerHTML = `<span>Modelo Würth (ordenado por C)</span><span class="font-mono ${matches.length ? 'text-cyan-300' : 'text-amber-300'}">${truncated ? `${MAX_SHOWN}/${matches.length}` : matches.length} refs</span>`;
+
+      partSelect.innerHTML = '';
+      const activeInShown = shown.some(it => it.mpn === activeCap.mpn);
+      if (!activeInShown) {
+        const curOpt = document.createElement('option');
+        curOpt.value = activeCap.mpn;
+        curOpt.textContent = `★ ${activeCap.cLabel.replace(/\s+/g, '')} · ${activeCap.mpn} · ${activeCap.series.replace(/^WCAP-/, '')} (actual)`;
+        curOpt.selected = true;
+        partSelect.appendChild(curOpt);
+      }
+      if (shown.length === 0) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.disabled = true;
+        emptyOpt.textContent = '— Sin coincidencias con los filtros actuales —';
+        partSelect.appendChild(emptyOpt);
+      } else {
+        shown.forEach(it => {
+          const opt = document.createElement('option');
+          opt.value = it.mpn;
+          const serShort = it.series.replace(/^WCAP-/, '');
+          opt.textContent = `${it.cLabel.replace(/\s+/g, '')} · ${it.mpn} · ${serShort} (${it.pkg}, ESR ${formatSI(it.esr, 'Ω', 1)})`;
+          if (it.mpn === activeCap.mpn) opt.selected = true;
+          partSelect.appendChild(opt);
+        });
+      }
+    };
+
+    populateWurthSelect(curQuery);
+
+    searchInp.addEventListener('input', () => {
+      comp.props.filterQuery = searchInp.value;
+      populateWurthSelect(searchInp.value);
+    });
+
+    partSelect.addEventListener('change', () => {
+      const chosenMpn = partSelect.value;
+      if (!chosenMpn || chosenMpn === comp.props.mpn) return;
+      saveHistory();
+      comp.props.mpn = chosenMpn;
+      const chosen = resolveWurthCapFromProps(comp.props);
+      updateTopologyAndNetlist();
+      renderPropertyInspector();
+      renderSchematic();
+      if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
+      showToast(`Condensador Würth ${chosen.mpn} (${chosen.cLabel.replace(/\s+/g, '')} ${chosen.series})`);
+    });
+
+    selWrap.appendChild(countLabel);
+    selWrap.appendChild(partSelect);
+    filterBox.appendChild(selWrap);
+    fieldsBox.appendChild(filterBox);
   } else if (comp.type === 'L') {
     addModelSelector(['L']);
     addField('Inductancia L (H)', 'value');

@@ -9,7 +9,7 @@ export const DEFAULT_RTH_JA = {
   R: 65, SW: 65, D: 65, DZ: 60, DS: 60, TVS: 50,
   NPN: 55, PNP: 55, NMOS: 45, PMOS: 45, L: 45, XFMR: 35, OPAMP: 60, OPAMP5: 65, VREG: 65, SUBCKT: 55, ELOAD: 40, ELOAD_CSV: 40,
   NTC: 150, PTC: 120, PPTC: 68, TRACE: 50, VIA: 50,
-  V: 0, V1P: 0, VCSV: 0, I: 0, ICSV: 0, C: 45
+  V: 0, V1P: 0, VCSV: 0, I: 0, ICSV: 0, C: 45, CWURTH: 45
 };
 
 export const PACKAGE_THERMAL_PRESETS = {
@@ -199,6 +199,22 @@ export const COMPONENT_DEFS = {
     color: '#34d399',
     pins: [{ name: '1', x: -40, y: 0 }, { name: '2', x: 40, y: 0 }],
     defaultProps: { model: '', value: '100n', esr: '0' }
+  },
+  CWURTH: {
+    label: 'Condensador Würth',
+    short: 'CW',
+    shortcut: 'CW',
+    prefix: 'CW',
+    category: 'Pasivos',
+    color: '#f43f5e',
+    pins: [{ name: '+', x: -40, y: 0 }, { name: '-', x: 40, y: 0 }],
+    defaultProps: {
+      mpn: '885012107004',
+      filterKind: 'ALL',
+      filterApp: 'ALL',
+      filterPkg: 'ALL',
+      filterQuery: ''
+    }
   },
   L: {
     label: 'Bobina / Inductor (L)',

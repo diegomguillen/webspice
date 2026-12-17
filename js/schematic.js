@@ -5,6 +5,7 @@
 import { GRID_SIZE, pointKey, isPointOnSegment, formatSI, getProbeBadgeBounds } from './utils.js';
 import { APP, getAmbientTempC } from './state.js';
 import { COMPONENT_DEFS, getSubcktLocalPins, getComponentWorldPins, computePcbTraceElectricals, computePcbViaElectricals } from './components.js';
+import { resolveWurthCapFromProps } from './wurth-caps.js';
 import { applyModelToComponent } from './spice-parser.js';
 
 export const schemCanvas = document.getElementById('schematicCanvas');
@@ -273,6 +274,37 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
       ctx.moveTo(5, -14); ctx.lineTo(5, 14);
       ctx.stroke();
       break;
+
+    case 'CWURTH': {
+      const wCap = resolveWurthCapFromProps(comp.props);
+      ctx.beginPath();
+      ctx.moveTo(-40, 0); ctx.lineTo(-5, 0);
+      ctx.moveTo(5, 0); ctx.lineTo(40, 0);
+      // Placa izquierda (recta; polo + si es polarizado)
+      ctx.moveTo(-5, -14); ctx.lineTo(-5, 14);
+      if (wCap?.polarized) {
+        // Placa derecha curvada (símbolo polarizado electrolítico/polímero/supercap)
+        ctx.moveTo(8, -14);
+        ctx.quadraticCurveTo(2, 0, 8, 14);
+      } else {
+        ctx.moveTo(5, -14); ctx.lineTo(5, 14);
+      }
+      ctx.stroke();
+      if (wCap?.polarized) {
+        ctx.beginPath();
+        ctx.moveTo(-17, -10); ctx.lineTo(-11, -10);
+        ctx.moveTo(-14, -13); ctx.lineTo(-14, -7);
+        ctx.stroke();
+      }
+      // Pequeña marca W distintiva de Würth
+      ctx.save();
+      ctx.font = '800 8px "JetBrains Mono", monospace';
+      ctx.fillStyle = isSelected ? '#00e5ff' : '#f43f5e';
+      ctx.textAlign = 'center';
+      ctx.fillText('W', 15, -9);
+      ctx.restore();
+      break;
+    }
 
     case 'L':
       ctx.beginPath();
@@ -581,6 +613,11 @@ export function drawComponentSymbol(ctx, comp, isSelected = false, isGhost = fal
     let valLabel = '';
     const pr = comp.props || {};
     if (['R', 'C'].includes(comp.type)) valLabel = pr.value;
+    else if (comp.type === 'CWURTH') {
+      const wCap = resolveWurthCapFromProps(pr);
+      const shortSer = String(wCap.series || 'WCAP').replace(/^WCAP-/, '');
+      valLabel = `${wCap.cLabel.replace(/\s+/g, '')} ${shortSer} (${wCap.mpn})`;
+    }
     else if (comp.type === 'L') valLabel = `${String(pr.value || '').replace(/H$/i, '')}H (${pr.model})`;
     else if (comp.type === 'TRACE') {
       const eTr = computePcbTraceElectricals(pr, getAmbientTempC());

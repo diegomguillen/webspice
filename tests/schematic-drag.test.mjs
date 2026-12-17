@@ -95,18 +95,17 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
   matcher.feed('s');
   matcher.feed('g');
   matcher.feed('R');
-  matcher.feed('c');
   matcher.feed('L');
   assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), [
-    'tool:wire', 'tool:select', 'place:GND', 'place:R', 'place:C', 'place:L'
+    'tool:wire', 'tool:select', 'place:GND', 'place:R', 'place:L'
   ]);
 
-  // 2 letras: dr, dz, ds, dt, mn, mp, pi, vi (mezclando mayús/minús)
+  // 2 letras: dr, dz, ds, dt, mn, mp, pi, vi, cw (mezclando mayús/minús)
   fired.length = 0;
-  for (const seq of [['D', 'r'], ['d', 'Z'], ['D', 'S'], ['d', 't'], ['m', 'N'], ['M', 'p'], ['P', 'i'], ['v', 'I']]) {
+  for (const seq of [['D', 'r'], ['d', 'Z'], ['D', 'S'], ['d', 't'], ['m', 'N'], ['M', 'p'], ['P', 'i'], ['v', 'I'], ['c', 'W']]) {
     seq.forEach(k => matcher.feed(k));
   }
-  assert.deepEqual(fired.map(x => x.target), ['D', 'DZ', 'DS', 'TVS', 'NMOS', 'PMOS', 'TRACE', 'VIA']);
+  assert.deepEqual(fired.map(x => x.target), ['D', 'DZ', 'DS', 'TVS', 'NMOS', 'PMOS', 'TRACE', 'VIA', 'CWURTH']);
 
   // 3 letras: npn y pnp sin disparar nota/sonda intermedias
   fired.length = 0;
@@ -126,6 +125,12 @@ test('Atajos de teclado: 1, 2 y 3 letras en mayúsculas/minúsculas y desambigua
   assert.equal(fired.length, 0);
   await new Promise(r => setTimeout(r, 60));
   assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), ['tool:probe']);
+
+  fired.length = 0;
+  matcher.feed('c');
+  assert.equal(fired.length, 0);
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(fired.map(x => `${x.kind}:${x.target}`), ['place:C']);
 
   // Verificar etiquetas en paleta lateral de COMPONENT_DEFS
   assert.equal(COMPONENT_DEFS.GND.shortcut, 'G');
