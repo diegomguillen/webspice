@@ -25,9 +25,12 @@ function formatProbeValue(val, unit, isAC = false, decimals = 3) {
   return formatSI(val, unit, decimals);
 }
 
-function computeTraceStats(arr) {
+export function computeTraceStats(arr, startIdx = 0, endIdx = arr.length - 1) {
   let min = Infinity, max = -Infinity, sum = 0, sumSq = 0, count = 0;
-  for (const v of arr) {
+  const lo = Math.max(0, startIdx);
+  const hi = Math.min(arr.length - 1, endIdx);
+  for (let i = lo; i <= hi; i++) {
+    const v = arr[i];
     if (!isFinite(v)) continue;
     if (v < min) min = v;
     if (v > max) max = v;
@@ -158,7 +161,7 @@ export function formatScopeTracesSummary(simResult, probes = [], scopeState = {}
 
     const pUnit = getProbeUnit(pr);
     const fmt = v => formatProbeValue(v, pUnit, isAC, 3);
-    const st = computeTraceStats(arr);
+    const st = isOP ? computeTraceStats(arr) : computeTraceStats(arr, iStart, iEnd);
 
     if (isOP) {
       lines.push(`• ${dispName}${refTag}: ${fmt(arr[0])}`);
@@ -168,9 +171,9 @@ export function formatScopeTracesSummary(simResult, probes = [], scopeState = {}
     lines.push(`• ${dispName}${refTag}:`);
     if (isAC) {
       const phArr = simResult.phases?.[tKey] || [];
-      const phIni = isFinite(phArr[0]) ? ` (${phArr[0].toFixed(1)}°)` : '';
-      const phFin = isFinite(phArr[arr.length - 1]) ? ` (${phArr[arr.length - 1].toFixed(1)}°)` : '';
-      lines.push(`  Ini: ${fmt(arr[0])}${phIni} | Fin: ${fmt(arr[arr.length - 1])}${phFin}`);
+      const phIni = isFinite(phArr[iStart]) ? ` (${phArr[iStart].toFixed(1)}°)` : '';
+      const phFin = isFinite(phArr[iEnd]) ? ` (${phArr[iEnd].toFixed(1)}°)` : '';
+      lines.push(`  Ini: ${fmt(arr[iStart])}${phIni} | Fin: ${fmt(arr[iEnd])}${phFin}`);
       lines.push(`  Min: ${fmt(st.min)} | Max: ${fmt(st.max)} | Δpp: ${fmt(st.vpp)}`);
       if (showCursors && xArr.length > 1) {
         const ph1 = isFinite(phArr[idx1]) ? ` (${phArr[idx1].toFixed(1)}°)` : '';
@@ -179,12 +182,14 @@ export function formatScopeTracesSummary(simResult, probes = [], scopeState = {}
         lines.push(`  C1: ${fmt(arr[idx1] ?? 0)}${ph1} | C2: ${fmt(arr[idx2] ?? 0)}${ph2} | ΔY: ${dv.toFixed(2)} dB`);
       }
     } else {
-      lines.push(`  Ini: ${fmt(arr[0])} | Fin: ${fmt(arr[arr.length - 1])}`);
+      lines.push(`  Ini: ${fmt(arr[iStart])} | Fin: ${fmt(arr[iEnd])}`);
       lines.push(`  Min: ${fmt(st.min)} | Max: ${fmt(st.max)} | Δpp: ${fmt(st.vpp)}`);
       lines.push(`  RMS: ${fmt(st.rms)} | Avg: ${fmt(st.avg)}`);
       if (showCursors && xArr.length > 1) {
         const dv = (arr[idx2] ?? 0) - (arr[idx1] ?? 0);
+        const cSt = computeTraceStats(arr, Math.min(idx1, idx2), Math.max(idx1, idx2));
         lines.push(`  C1: ${fmt(arr[idx1] ?? 0)} | C2: ${fmt(arr[idx2] ?? 0)} | ΔY: ${fmt(dv)}`);
+        lines.push(`  C1–C2: RMS=${fmt(cSt.rms)} | Avg=${fmt(cSt.avg)} | Δpp=${fmt(cSt.vpp)}`);
       }
     }
   }
@@ -264,6 +269,7 @@ export function renderOscilloscope() {
 
   const xArr = APP.simResult.xAxis;
   const isAC = APP.simResult.type === 'AC';
+  const isOP = APP.simResult.type === 'OP';
   const isLogX = isAC;
   const xStartFrac = Math.max(0, Math.min(0.99, APP.scope.xStartFrac ?? 0));
   const xEndFrac = Math.max(xStartFrac + 0.01, Math.min(1, APP.scope.xEndFrac ?? 1));
@@ -641,16 +647,21 @@ export function renderOscilloscope() {
       }
       continue;
     }
-    const { min: minV, max: maxV, vpp, avg: vavg, rms: vrms } = computeTraceStats(arr);
+    const isZoomedStats = !isOP && (iStart > 0 || iEnd < xArr.length - 1);
+    const { min: minV, max: maxV, vpp, avg: vavg, rms: vrms } = isOP
+      ? computeTraceStats(arr)
+      : computeTraceStats(arr, iStart, iEnd);
     const dv = (arr[idx2] ?? 0) - (arr[idx1] ?? 0);
     const fmtVal = v => pUnit === '°C' ? `${v.toFixed(2)} °C` : formatSI(v, pUnit, 2);
+    const showCursorWindow = showCursors && !isAC && !isOP && xArr.length > 1;
+    const cSt = showCursorWindow ? computeTraceStats(arr, Math.min(idx1, idx2), Math.max(idx1, idx2)) : null;
 
     const card = document.createElement('div');
     card.className = 'bg-lab-surface/70 border border-lab-border rounded-lg p-2 space-y-0.5';
     card.innerHTML = `
       <div class="flex items-center justify-between font-bold" style="color:${pr.color}">
-        <span>${pr.label || `V(${pr.nodeName})`}</span>
-        <span>ΔY: ${!showCursors ? '—' : (isAC ? dv.toFixed(2) + ' dB' : fmtVal(dv))}</span>
+        <span class="truncate">${pr.label || `V(${pr.nodeName})`}${isZoomedStats ? ' <span class="text-[9px] text-cyan-300 font-normal">[Zoom]</span>' : ''}</span>
+        <span class="shrink-0">ΔY: ${!showCursors ? '—' : (isAC ? dv.toFixed(2) + ' dB' : fmtVal(dv))}</span>
       </div>
       <div class="grid grid-cols-2 gap-x-2 text-[10px] text-slate-300">
         <span>Δpp: ${isAC ? vpp.toFixed(1) + 'dB' : fmtVal(vpp)}</span>
@@ -658,6 +669,10 @@ export function renderOscilloscope() {
         <span>Max: ${isAC ? maxV.toFixed(1) + 'dB' : fmtVal(maxV)}</span>
         <span>Avg: ${isAC ? vavg.toFixed(1) + 'dB' : fmtVal(vavg)}</span>
       </div>
+      ${cSt ? `<div class="grid grid-cols-2 gap-x-2 text-[10px] text-cyan-300/95 border-t border-lab-border/50 pt-0.5 mt-0.5">
+        <span title="Valor eficaz (RMS) entre cursores C1 y C2">C1–C2 RMS: ${fmtVal(cSt.rms)}</span>
+        <span title="Valor medio (Avg) entre cursores C1 y C2">Avg: ${fmtVal(cSt.avg)}</span>
+      </div>` : ''}
     `;
     statsBox.appendChild(card);
   }

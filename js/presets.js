@@ -655,5 +655,64 @@ export const PRESET_CIRCUITS = {
         text: '3) BUS DC Y FILTRADO BULK\n• V_bus_DC ≈ 295–306 Vdc (rizado ~11 Vpp @ 100 Hz) con NTC;\n  con S_Bypass CLOSED sube a ≈ 308–321 Vdc (~13 Vpp).\n• C_bulk (470 µF, ESR 0.2 Ω) + R_load (470 Ω ≈ 192–210 W).'
       }
     ]
+  },
+
+  rectifier_eload_inrush: {
+    simType: 'TRAN',
+    tranStop: '100m',
+    tranStep: '200u',
+    tranMethod: 'BE',
+    components: [
+      { id: 'c1', type: 'VAC', name: 'Vac_24V', x: -280, y: 0, rotation: 0, props: { wave: 'SIN', dc: '0', acMag: '1', sinOffset: '0', sinAmp: '34', sinFreq: '50' } },
+      { id: 'c2', type: 'R', name: 'R_ser', x: -180, y: -40, rotation: 0, props: { value: '0.5' } },
+      { id: 'c3', type: 'D', name: 'D1', x: -40, y: -40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c4', type: 'D', name: 'D2', x: 40, y: -40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c5', type: 'D', name: 'D3', x: -40, y: 40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c6', type: 'D', name: 'D4', x: 40, y: 40, rotation: -90, props: { model: '1N4007', is: '7.02n', n: '1.77', bv: '1000', rs: '0.034' } },
+      { id: 'c7', type: 'C', name: 'C_filt', x: 140, y: 0, rotation: 90, props: { value: '1000u', esr: '0.15', pkg: 'EL_12X20' } },
+      { id: 'c8', type: 'ELOAD', name: 'LD1', x: 240, y: 0, rotation: 0, props: { mode: 'CC', iSet: '500m', rSet: '100', pSet: '1', i0: '1m', vScale: '1', k1: '10m', k2: '5m' } },
+      { id: 'c9', type: 'GND', name: 'GND1', x: -40, y: 100, rotation: 0, props: {} },
+      { id: 'c10', type: 'GND', name: 'GND2', x: 140, y: 100, rotation: 0, props: {} },
+      { id: 'c11', type: 'GND', name: 'GND3', x: 240, y: 100, rotation: 0, props: {} },
+      { id: 'c12', type: 'R', name: 'R_ref', x: -180, y: 180, rotation: 90, props: { value: '100k' } },
+      { id: 'c13', type: 'GND', name: 'GND4', x: -180, y: 240, rotation: 0, props: {} }
+    ],
+    wires: [
+      { id: 'w1', x1: -280, y1: -40, x2: -220, y2: -40 },
+      { id: 'w2', x1: -140, y1: -40, x2: -100, y2: -40 },
+      { id: 'w3', x1: -100, y1: -40, x2: -100, y2: 0 },
+      { id: 'w4', x1: -100, y1: 0, x2: -40, y2: 0 },
+      { id: 'w5', x1: -280, y1: 40, x2: -280, y2: 140 },
+      { id: 'w6', x1: -280, y1: 140, x2: 0, y2: 140 },
+      { id: 'w7', x1: 0, y1: 140, x2: 0, y2: 0 },
+      { id: 'w8', x1: 0, y1: 0, x2: 40, y2: 0 },
+      { id: 'w9', x1: -40, y1: -80, x2: 240, y2: -80 },
+      { id: 'w10', x1: 140, y1: -80, x2: 140, y2: -40 },
+      { id: 'w11', x1: 240, y1: -80, x2: 240, y2: -40 },
+      { id: 'w12', x1: -40, y1: 80, x2: 240, y2: 80 },
+      { id: 'w13', x1: 140, y1: 40, x2: 140, y2: 80 },
+      { id: 'w14', x1: 240, y1: 40, x2: 240, y2: 80 }
+    ],
+    probes: [
+      { id: 'p1', x: 140, y: -80, kind: 'V', unit: 'V', nodeName: 'N004', color: '#10b981', label: 'V_bus_DC', labelDx: -16, labelDy: -34, visible: true },
+      { id: 'p2', x: -180, y: -40, kind: 'I', unit: 'A', traceKey: 'I(R_ser)', nodeName: 'R_ser', compName: 'R_ser', color: '#f59e0b', label: 'I_inrush_AC', labelDx: -36, labelDy: 22, visible: true },
+      { id: 'p3', x: 140, y: 0, kind: 'I', unit: 'A', traceKey: 'I(C_filt)', nodeName: 'C_filt', compName: 'C_filt', color: '#00e5ff', label: 'I_ripple(C_filt)', labelDx: -24, labelDy: 26, visible: true },
+      { id: 'p4', x: 240, y: 0, kind: 'I', unit: 'A', traceKey: 'I(LD1)', nodeName: 'LD1', compName: 'LD1', color: '#a855f7', label: 'I(LD1)', labelDx: 18, labelDy: -8, visible: false },
+      { id: 'p5', x: 140, y: 0, kind: 'P', unit: 'W', traceKey: 'P(C_filt)', nodeName: 'C_filt', compName: 'C_filt', color: '#f43f5e', label: 'P_esr(C_filt)', labelDx: 16, labelDy: -26, visible: false }
+    ],
+    notes: [
+      {
+        id: 'n_inrush_info',
+        x: -310,
+        y: -235,
+        text: '1) MEDICIÓN DE INRUSH CURRENT (ARRANQUE)\n• Vac_24V (34 Vpk @ 50 Hz) + R_ser (0.5 Ω) alimentan el puente.\n• I_inrush_AC muestra el pico inicial de carga de C_filt (~9.0 A)\n  frente a los pulsos de recarga estacionarios (~2.9 A).\n• R_ref (100 kΩ) da referencia SPICE al secundario flotante.'
+      },
+      {
+        id: 'n_ripple_info',
+        x: 50,
+        y: -235,
+        text: '2) RIPPLE CURRENT DEL CONDENSADOR (C1–C2 RMS)\n• En I_ripple(C_filt), el RMS global (~1.70 A) está inflado\n  por el inrush inicial.\n• Con Cursores activos (C1=25 ms, C2=75 ms = 5 ciclos 100 Hz)\n  lee "C1–C2 RMS" ≈ 0.95 Arms (o haz zoom en régimen permanente).\n• V_bus_DC ≈ 27.4–31.3 Vdc (~3.9 Vpp) con carga LD1 = 500 mA.'
+      }
+    ]
   }
 };

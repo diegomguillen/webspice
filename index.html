@@ -95,6 +95,7 @@
         <option value="mosfet_switch" class="bg-lab-panel">Conmutador / Inversor MOSFET N</option>
         <option value="rectifier_half" class="bg-lab-panel">Rectificador Media Onda + C</option>
         <option value="rectifier_bridge" class="bg-lab-panel">Rectificador Puente Onda Completa</option>
+        <option value="rectifier_eload_inrush" class="bg-lab-panel">Rectificador + Filtro + Carga Electrónica (Inrush/Ripple)</option>
         <option value="rectifier_230vac_ntc" class="bg-lab-panel">Rectificador 230VAC + NTC Precarga</option>
         <option value="buck_converter" class="bg-lab-panel">Convertidor Buck DC-DC (MOSFET + L)</option>
         <option value="xfmr_isolator" class="bg-lab-panel">Transformador Aislador AC (Bobinas)</option>
@@ -299,7 +300,7 @@
       <!-- PANEL INFERIOR: OSCILOSCOPIO VIRTUAL / BODE / RESULTADOS -->
       <section id="scopePanel" class="h-[42%] min-h-[220px] bg-lab-panel border-t border-lab-border flex flex-col shrink-0 z-10">
         <!-- Barra Superior del Osciloscopio -->
-        <div class="h-9 bg-lab-surface border-b border-lab-border px-3 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+        <div class="min-h-9 py-1 bg-lab-surface border-b border-lab-border px-3 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
           <div class="flex items-center gap-3">
             <div class="flex items-center gap-1.5 text-cyan-400 font-semibold text-xs">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><path d="M5 10h3l2-4 4 8 2-4h3"/></svg>
@@ -1251,9 +1252,9 @@
     "./js/topology.js": "./js/topology.js?v=20261216g",
     "./js/schematic.js": "./js/schematic.js?v=20261216g",
     "./js/math-channel.js": "./js/math-channel.js?v=20261216g",
-    "./js/scope.js": "./js/scope.js?v=20261216g",
+    "./js/scope.js": "./js/scope.js?v=20261216k",
     "./js/signal-advisor.js": "./js/signal-advisor.js?v=20261216g",
-    "./js/presets.js": "./js/presets.js?v=20261216i",
+    "./js/presets.js": "./js/presets.js?v=20261216j",
     "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261216g",
     "./js/component-studio.js": "./js/component-studio.js?v=20261216g",
     "./js/share-link.js": "./js/share-link.js?v=20261216g",
