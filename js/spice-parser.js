@@ -548,6 +548,8 @@ export function applyModelToComponent(comp, modelName) {
         if (p.BF) comp.props.bf = p.BF;
         if (p.IS) comp.props.is = p.IS;
         if (p.VAF) comp.props.vaf = p.VAF;
+        comp.props.nf = p.NF || '1';
+        if (p.BR) comp.props.br = p.BR;
       } else if (comp.type === 'NMOS' || comp.type === 'PMOS') {
         if (p.VTO) comp.props.vto = p.VTO;
         if (p.KP) comp.props.kp = p.KP;
@@ -557,6 +559,8 @@ export function applyModelToComponent(comp, modelName) {
         if (p.N) comp.props.n = p.N;
         if (p.BV) comp.props.bv = p.BV;
         if (p.RS) comp.props.rs = p.RS;
+        comp.props.eg = p.EG || (comp.type === 'DS' ? '0.69' : '1.11');
+        if (p.XTI) comp.props.xti = p.XTI;
       }
     }
     return;
@@ -573,19 +577,26 @@ export function applyModelToComponent(comp, modelName) {
     if (p.IBV) comp.props.ibv = p.IBV;
     if (p.RS) comp.props.rs = p.RS;
     if (p.DIR) comp.props.dir = p.DIR;
+    comp.props.eg = p.EG || (comp.type === 'DS' ? '0.69' : '1.11');
+    if (p.XTI) comp.props.xti = p.XTI;
+    else delete comp.props.xti;
   } else if (comp.type === 'NPN' || comp.type === 'PNP') {
     if (p.BF) comp.props.bf = p.BF;
     if (p.IS) comp.props.is = p.IS;
     if (p.VAF) comp.props.vaf = p.VAF;
+    comp.props.nf = p.NF || '1';
+    if (p.BR) comp.props.br = p.BR;
+    else delete comp.props.br;
   } else if (comp.type === 'NMOS' || comp.type === 'PMOS') {
     if (p.VTO) comp.props.vto = p.VTO;
     if (p.KP) comp.props.kp = p.KP;
     if (p.LAMBDA) comp.props.lambda = p.LAMBDA;
-    if (p.W) comp.props.w = p.W;
-    if (p.L) comp.props.l = p.L;
+    comp.props.w = p.W || '1';
+    comp.props.l = p.L || '1';
   } else if (comp.type === 'C') {
     if (p.C) comp.props.value = p.C;
     if (p.ESR !== undefined) comp.props.esr = p.ESR;
+    comp.props.esl = p.ESL !== undefined ? p.ESL : '0';
   } else if (comp.type === 'L') {
     if (p.L) comp.props.value = p.L;
     if (p.ESR) comp.props.esr = p.ESR;

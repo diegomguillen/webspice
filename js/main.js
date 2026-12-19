@@ -1205,6 +1205,7 @@ function renderPropertyInspector() {
       if (Object.values(APP.nodeMap).includes('0')) runSpiceSimulation();
       showToast(`ESR calculada: ${comp.props.esr} Ω`);
     });
+    addField('ESL Parásita (H, 0=ideal)', 'esl');
   } else if (comp.type === 'CWURTH') {
     const activeCap = resolveWurthCapFromProps(comp.props);
     const kindInfo = WURTH_KINDS.find(k => k.id === activeCap.kind);
@@ -1919,11 +1920,13 @@ function renderPropertyInspector() {
       addField('Coeficiente Emisión N', 'n');
       addField('Tensión Ruptura Inversa BV (V)', 'bv');
       addField('Resistencia Serie Rs (Ω)', 'rs');
+      addField('Energía Banda EG (eV)', 'eg');
     }
   } else if (comp.type === 'NPN' || comp.type === 'PNP') {
     addModelSelector([comp.type]);
     addField('Ganancia Corriente Beta (Bf)', 'bf');
     addField('Corriente Saturación Is (A)', 'is');
+    addField('Factor Idealidad Emisor (NF)', 'nf');
     addField('Tensión Early VAF (V)', 'vaf');
   } else if (comp.type === 'NMOS' || comp.type === 'PMOS') {
     addModelSelector([comp.type]);

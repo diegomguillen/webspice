@@ -1,16 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { parseSpiceLibraryText, parseNetlistTextToCircuit } from '../js/spice-parser.js';
-import { getThermalVoltage } from '../js/state.js';
+import { parseSpiceLibraryText, parseNetlistTextToCircuit, applyModelToComponent } from '../js/spice-parser.js';
+import { APP, getThermalVoltage } from '../js/state.js';
+import { buildCircuitElementsFromSchematic } from '../js/topology.js';
 import { runCircuitAnalysis } from '../js/solver.js';
 import {
   evalShockleyV,
   fitShockleyWeightedLM,
+  convertDiodeIsToTnom,
   fitReverseBreakdown,
   buildDiodeModelText,
   computeElectrolyticParams,
-  computeTransformerParams
+  computeTransformerParams,
+  detectSuspiciousLinearScale,
+  computeMosfetKpFromRdson,
+  fitMosfetTransfer,
+  buildMosfetModelText,
+  computeBjtIsFromPoint,
+  fitBjtTransfer,
+  buildBjtModelText
 } from '../js/component-studio-math.js';
 
 test('Component Studio: ajuste Shockley LM recupera IS, N y RS en curva sintética', () => {
@@ -126,4 +135,207 @@ test('Sonda térmica: RTHJA personalizado por encapsulado e inercia térmica TAU
   const resPulse = runCircuitAnalysis(parseNetlistTextToCircuit(netPulse).circuit, { simType: 'TRAN', tranStep: '20u', tranStop: '2m', ambientTempC: 27 });
   const tMax = Math.max(...resPulse.simResult.traces['T(R1)']);
   assert.ok(tMax > 33 && tMax < 42, `Esperado ~37°C con inercia térmica 0.1s, obtenido ${tMax.toFixed(2)}°C`);
+});
+
+test('Component Studio: detector de escala potencialmente logarítmica en modo lineal', () => {
+  // Caso típico MBR0520 / 1N4148: varias décadas (1mA a 10A, 10mA a 800mA) dejadas por error en Lineal
+  const w1 = detectSuspiciousLinearScale(1e-3, 10, 'linear');
+  assert.equal(w1.suspicious, true);
+  assert.ok(Math.abs(w1.decades - 4) < 0.01);
+  assert.equal(detectSuspiciousLinearScale(10e-3, 800e-3, 'linear').suspicious, true);
+
+  // Si ya está en log, no dispara alerta
+  assert.equal(detectSuspiciousLinearScale(1e-3, 10, 'log').suspicious, false);
+
+  // Rango lineal normal desde 0, negativo, o eje típico de tensión 0.1..1.2V (12x) no dispara falsa alarma
+  assert.equal(detectSuspiciousLinearScale(0, 30e-3, 'linear').suspicious, false);
+  assert.equal(detectSuspiciousLinearScale(0.1, 1.2, 'linear').suspicious, false);
+  assert.equal(detectSuspiciousLinearScale(1.3, 2.7, 'linear').suspicious, false);
+  assert.equal(detectSuspiciousLinearScale(-5, 1, 'linear').suspicious, false);
+});
+
+test('Component Studio: ajuste MOSFET NMOS/PMOS, cálculo desde RDS(on) y verificación .DC en solver', () => {
+  // 1. Cálculo rápido KP desde RDS(on): VTO=2V, RDS(on)=50mOhm @ VGS=10V -> KP = 1 / (0.05 * 8) = 2.5 A/V²
+  const kpCalc = computeMosfetKpFromRdson(2.0, 0.05, 10.0);
+  assert.ok(Math.abs(kpCalc - 2.5) < 1e-6);
+  assert.equal(computeMosfetKpFromRdson(4.0, 0.05, 3.0), null);
+
+  // 2. Ajuste de curva de transferencia sintética NMOS (VTO=2.2V, KP=1.6 A/V², LAMBDA=0.01, VDS=10V)
+  const vtoTrue = 2.2, kpTrue = 1.6, lambdaTrue = 0.01, vdsTest = 10;
+  const vgsSamples = [3.0, 4.0, 5.0, 6.0, 7.0];
+  const pts = vgsSamples.map(vgs => ({
+    vgs,
+    id: 0.5 * kpTrue * Math.pow(vgs - vtoTrue, 2) * (1 + lambdaTrue * vdsTest)
+  }));
+  const fitN = fitMosfetTransfer(pts, { pol: 'NMOS', vdsTest, lambda: lambdaTrue });
+  assert.ok(fitN !== null);
+  assert.ok(Math.abs(fitN.vto - vtoTrue) < 0.05, `VTO esperado ${vtoTrue}, obtenido ${fitN.vto}`);
+  assert.ok(Math.abs(fitN.kp - kpTrue) < 0.05, `KP esperado ${kpTrue}, obtenido ${fitN.kp}`);
+  assert.ok(fitN.rmsErrPct < 1.0);
+
+  // 3. Generación .MODEL y simulación .DC real en solver WebSPICE (NMOS)
+  const modN = buildMosfetModelText({ name: 'IRFZ_TEST', pol: 'NMOS', vto: fitN.vto, kp: fitN.kp, lambda: lambdaTrue, rthJa: 62 });
+  const parsedLibN = parseSpiceLibraryText(modN);
+  assert.equal(parsedLibN.models.IRFZ_TEST.type, 'NMOS');
+
+  const netN = `Vds d 0 DC 10\nVgs g 0 DC 0\nM1 d g 0 0 IRFZ_TEST W=1 L=1\n${modN}\n.DC Vgs 0 6 0.5\n.END`;
+  const simN = runCircuitAnalysis(parseNetlistTextToCircuit(netN).circuit, {
+    simType: 'DC', dcSource: 'Vgs', dcStart: '0', dcStop: '6', dcStep: '0.5', ambientTempC: 25
+  });
+  assert.equal(simN.nonConvergedCount, 0);
+  const idAt5V = simN.simResult.traces['I(M1)'][simN.simResult.xAxis.findIndex(v => Math.abs(v - 5.0) < 1e-6)];
+  const expectedId5 = 0.5 * kpTrue * Math.pow(5.0 - vtoTrue, 2) * (1 + lambdaTrue * 10);
+  assert.ok(Math.abs(idAt5V - expectedId5) < 0.15, `Esperado ID@5V ≈ ${expectedId5.toFixed(2)}A, obtenido ${idAt5V.toFixed(2)}A`);
+
+  // 4. Verificación PMOS con el esquema de polarización del banco de pruebas (Vds 0 d, Vgs 0 g)
+  const modP = buildMosfetModelText({ name: 'PMOS_TEST', pol: 'PMOS', vto: -2.0, kp: 1.2, lambda: 0.01, rthJa: 62 });
+  const netP = `Vds 0 d DC 10\nVgs 0 g DC 0\nM1 d g 0 0 PMOS_TEST W=1 L=1\n${modP}\n.DC Vgs 0 6 1\n.END`;
+  const simP = runCircuitAnalysis(parseNetlistTextToCircuit(netP).circuit, {
+    simType: 'DC', dcSource: 'Vgs', dcStart: '0', dcStop: '6', dcStep: '1', ambientTempC: 25
+  });
+  assert.equal(simP.nonConvergedCount, 0);
+  const idPAt5 = Math.abs(simP.simResult.traces['I(M1)'][simP.simResult.xAxis.findIndex(v => Math.abs(v - 5.0) < 1e-6)]);
+  const expectedIdP5 = 0.5 * 1.2 * Math.pow(5.0 - 2.0, 2) * (1 + 0.01 * 10);
+  assert.ok(Math.abs(idPAt5 - expectedIdP5) < 0.05, `PMOS |ID|@5V esperado ${expectedIdP5.toFixed(2)}A, obtenido ${idPAt5.toFixed(2)}A`);
+});
+
+test('Component Studio: ajuste BJT NPN/PNP, cálculo rápido IS y verificación .DC en solver', () => {
+  const tempC = 25;
+  const vt = getThermalVoltage(tempC);
+  const isTrue = 2.5e-14;
+
+  // 1. Cálculo rápido IS desde un punto (VBE, IC)
+  const icRef = isTrue * (Math.exp(0.7 / vt) - 1);
+  const isCalc = computeBjtIsFromPoint(0.7, icRef, tempC);
+  assert.ok(Math.abs(isCalc - isTrue) / isTrue < 1e-4);
+
+  // 2. Ajuste de curva IC(VBE) sobre 4 décadas
+  const vbes = [0.50, 0.56, 0.62, 0.68, 0.74];
+  const pts = vbes.map(vbe => ({ vbe, ic: isTrue * (Math.exp(vbe / vt) - 1) }));
+  const fit = fitBjtTransfer(pts, tempC);
+  assert.ok(fit !== null);
+  assert.ok(Math.abs(fit.is - isTrue) / isTrue < 0.02, `IS esperado ${isTrue}, obtenido ${fit.is}`);
+  assert.ok(fit.rmseV < 1e-3);
+
+  // 3. Generación .MODEL NPN + simulación .DC en solver WebSPICE
+  const modNpn = buildBjtModelText({ name: 'BC_TEST', pol: 'NPN', is: fit.is, bf: 220, vaf: 100, br: 4, rthJa: 200 });
+  const parsedLib = parseSpiceLibraryText(modNpn);
+  assert.equal(parsedLib.models.BC_TEST.type, 'NPN');
+
+  const netNpn = `Vce c 0 DC 5\nVbe b 0 DC 0\nQ1 c b 0 BC_TEST\n${modNpn}\n.DC Vbe 0.5 0.75 0.05\n.END`;
+  const simNpn = runCircuitAnalysis(parseNetlistTextToCircuit(netNpn).circuit, {
+    simType: 'DC', dcSource: 'Vbe', dcStart: '0.5', dcStop: '0.75', dcStep: '0.05', ambientTempC: tempC
+  });
+  assert.equal(simNpn.nonConvergedCount, 0);
+  const idx07 = simNpn.simResult.xAxis.findIndex(v => Math.abs(v - 0.7) < 1e-6);
+  const icSim07 = simNpn.simResult.traces['I(Q1)'][idx07];
+  const expectedIc07 = isTrue * (Math.exp(0.7 / vt) - 1) * (1 + 5 / 100);
+  assert.ok(Math.abs(icSim07 - expectedIc07) / expectedIc07 < 0.05, `NPN IC@0.7V esperado ${expectedIc07.toExponential(2)}, obtenido ${icSim07.toExponential(2)}`);
+
+  // 4. Verificación PNP con polarización del banco de pruebas (Vce 0 c, Vbe 0 b)
+  const modPnp = buildBjtModelText({ name: 'PNP_TEST', pol: 'PNP', is: isTrue, bf: 180, vaf: 80, br: 4, rthJa: 200 });
+  const netPnp = `Vce 0 c DC 5\nVbe 0 b DC 0\nQ1 c b 0 PNP_TEST\n${modPnp}\n.DC Vbe 0.5 0.75 0.05\n.END`;
+  const simPnp = runCircuitAnalysis(parseNetlistTextToCircuit(netPnp).circuit, {
+    simType: 'DC', dcSource: 'Vbe', dcStart: '0.5', dcStop: '0.75', dcStep: '0.05', ambientTempC: tempC
+  });
+  assert.equal(simPnp.nonConvergedCount, 0);
+  const idxP07 = simPnp.simResult.xAxis.findIndex(v => Math.abs(v - 0.7) < 1e-6);
+  const icPnp07 = Math.abs(simPnp.simResult.traces['I(Q1)'][idxP07]);
+  const expectedPnp07 = isTrue * (Math.exp(0.7 / vt) - 1) * (1 + 5 / 80);
+  assert.ok(Math.abs(icPnp07 - expectedPnp07) / expectedPnp07 < 0.05, `PNP |IC|@0.7V esperado ${expectedPnp07.toExponential(2)}, obtenido ${icPnp07.toExponential(2)}`);
+
+  // 5. Ajuste BJT con pendiente no ideal NF = 1.25 y verificación .DC en solver
+  const isNf = 4e-13, nfTrue = 1.25;
+  const ptsNf = [0.58, 0.65, 0.72, 0.79].map(vbe => ({ vbe, ic: isNf * (Math.exp(vbe / (nfTrue * vt)) - 1) }));
+  const fitNf = fitBjtTransfer(ptsNf, tempC);
+  assert.ok(fitNf !== null);
+  assert.ok(Math.abs(fitNf.nf - nfTrue) < 0.02, `NF esperado ${nfTrue}, obtenido ${fitNf.nf}`);
+  const modNf = buildBjtModelText({ name: 'NPN_NF', pol: 'NPN', is: fitNf.is, nf: fitNf.nf, bf: 200, vaf: 100, br: 4 });
+  const netNf = `Vce c 0 DC 5\nVbe b 0 DC 0.72\nQ1 c b 0 NPN_NF\n${modNf}\n.OP\n.END`;
+  const simNf = runCircuitAnalysis(parseNetlistTextToCircuit(netNf).circuit, { simType: 'OP', ambientTempC: tempC });
+  const icNfSim = simNf.simResult.traces['I(Q1)'][0];
+  const icNfExp = isNf * (Math.exp(0.72 / (nfTrue * vt)) - 1) * (1 + 5 / 100);
+  assert.ok(Math.abs(icNfSim - icNfExp) / icNfExp < 0.03, `BJT NF=1.25 esperado ${icNfExp.toExponential(2)}, obtenido ${icNfSim.toExponential(2)}`);
+});
+
+test('Component Studio: normalización IS(Tgraf) -> TNOM=27°C reproduce curva exacta en solver a 25°C y 100°C', () => {
+  // Caso real MBR0530 a 25°C (con EG=0.69 Schottky y también EG=1.9) y a 100°C
+  for (const { tempC, eg, subType, isAtT, n, rs } of [
+    { tempC: 25, eg: 1.9, subType: 'D', isAtT: 1.172e-6, n: 1.11, rs: 0.144 },
+    { tempC: 25, eg: 0.69, subType: 'DS', isAtT: 1.172e-6, n: 1.11, rs: 0.144 },
+    { tempC: 100, eg: 0.69, subType: 'DS', isAtT: 2.5e-4, n: 1.12, rs: 0.12 }
+  ]) {
+    const vt = getThermalVoltage(tempC);
+    const currents = [1e-2, 5e-2, 0.2, 0.5, 1.0];
+    const pts = currents.map(I => ({ I, V: evalShockleyV(I, isAtT, n, rs, vt) }));
+    const fit = fitShockleyWeightedLM(pts, tempC);
+    assert.ok(fit !== null);
+    const isTnom = convertDiodeIsToTnom(fit.IS, tempC, fit.N, eg, 3);
+    const modLine = buildDiodeModelText({
+      name: 'D_TNOM_TEST', subType, is: isTnom, n: fit.N, rs: fit.RS, eg, bv: 30, ibv: 1e-3, externalLib: false
+    });
+    // Comprobar en el solver real a tempC en el punto medio (V de 0.2A)
+    const pMid = pts[2];
+    const net = `V1 vd 0 DC ${pMid.V.toFixed(5)}\nD1 vd 0 D_TNOM_TEST\n${modLine}\n.OP\n.END`;
+    const sim = runCircuitAnalysis(parseNetlistTextToCircuit(net).circuit, { simType: 'OP', ambientTempC: tempC });
+    const iSim = sim.simResult.traces['I(D1)'][0];
+    const relErr = Math.abs(iSim - pMid.I) / pMid.I;
+    assert.ok(relErr < 0.02, `Error a ${tempC}°C (EG=${eg}) esperado < 2%, obtenido ${(relErr * 100).toFixed(2)}% (Isim=${iSim.toExponential(3)} vs Iref=${pMid.I})`);
+  }
+});
+
+test('Esquema -> Solver: propaga NF/BR en BJT y EG en Diodo Schottky desde .MODEL a los elementos compilados', () => {
+  const prevComps = APP.components;
+  const prevWires = APP.wires;
+  const prevModels = APP.spiceModels;
+  const prevSubckts = APP.spiceSubckts;
+  const prevNodeMap = APP.nodeMap;
+  const prevNodeCount = APP.nodeCount;
+  try {
+    const lib = parseSpiceLibraryText([
+      '.MODEL NPN_CUSTOM NPN(IS=5.1e-13 NF=1.23 BF=200 VAF=80 BR=4)',
+      '.MODEL MBR0530_T DS(IS=1.375e-6 N=1.1144 RS=0.1422 BV=30 IBV=1m EG=0.62)',
+      '.MODEL NMOS_NO_WL NMOS(VTO=2.1 KP=1.5 LAMBDA=0.01)',
+      '.MODEL CAP_ESL C(C=100u ESR=0.2 ESL=15n)'
+    ].join('\n'));
+    APP.spiceModels = lib.models;
+    APP.spiceSubckts = {};
+
+    const qComp = { id: 'q1', type: 'NPN', name: 'Q1', x: 0, y: 0, rot: 0, props: { model: 'NPN_CUSTOM' } };
+    const dComp = { id: 'd1', type: 'DS', name: 'D1', x: 200, y: 0, rot: 0, props: { model: 'MBR0530_T' } };
+    const mComp = { id: 'm1', type: 'NMOS', name: 'M1', x: 400, y: 0, rot: 0, props: { model: 'OLD', w: '10', l: '2' } };
+    const cComp = { id: 'c1', type: 'C', name: 'C1', x: 600, y: 0, rot: 0, props: { model: 'CAP_ESL' } };
+    applyModelToComponent(qComp, 'NPN_CUSTOM');
+    applyModelToComponent(dComp, 'MBR0530_T');
+    applyModelToComponent(mComp, 'NMOS_NO_WL');
+    applyModelToComponent(cComp, 'CAP_ESL');
+    assert.equal(qComp.props.nf, '1.23');
+    assert.equal(qComp.props.br, '4');
+    assert.equal(dComp.props.eg, '0.62');
+    assert.equal(mComp.props.w, '1');
+    assert.equal(mComp.props.l, '1');
+    assert.equal(cComp.props.esl, '15n');
+
+    APP.components = [qComp, dComp, mComp, cComp];
+    APP.wires = [];
+    APP.nodeMap = {};
+    APP.nodeCount = 0;
+    const circuit = buildCircuitElementsFromSchematic();
+    const qEl = circuit.elements.find(e => e.name === 'Q1');
+    const dEl = circuit.elements.find(e => e.name === 'D1');
+    const mEl = circuit.elements.find(e => e.name === 'M1');
+    const cLser = circuit.elements.find(e => e.name === 'C1_Lser');
+    assert.ok(qEl && Math.abs(qEl.nf - 1.23) < 1e-6, `Esperado Q1.nf = 1.23, obtenido ${qEl?.nf}`);
+    assert.ok(qEl && Math.abs(qEl.br - 4) < 1e-6, `Esperado Q1.br = 4, obtenido ${qEl?.br}`);
+    assert.ok(dEl && Math.abs(dEl.eg - 0.62) < 1e-6, `Esperado D1.eg = 0.62, obtenido ${dEl?.eg}`);
+    assert.ok(mEl && Math.abs(mEl.beta - 1.5) < 1e-6, `Esperado M1.beta = 1.5 (W/L=1), obtenido ${mEl?.beta}`);
+    assert.ok(cLser && Math.abs(cLser.val - 15e-9) < 1e-12, `Esperado C1_Lser = 15nH, obtenido ${cLser?.val}`);
+  } finally {
+    APP.components = prevComps;
+    APP.wires = prevWires;
+    APP.spiceModels = prevModels;
+    APP.spiceSubckts = prevSubckts;
+    APP.nodeMap = prevNodeMap;
+    APP.nodeCount = prevNodeCount;
+  }
 });

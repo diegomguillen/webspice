@@ -424,8 +424,11 @@ export function updateTopologyAndNetlist() {
     if (c.type === 'R') {
       lines.push(`${spiceCardName('R', c.name)} ${n[0]} ${n[1]} ${p.value || '1k'}`);
     } else if (c.type === 'C') {
-      const esrNote = p.esr && parseSpiceValue(p.esr) > 0 ? ` ; ESR=${p.esr}` : '';
-      lines.push(`${spiceCardName('C', c.name)} ${n[0]} ${n[1]} ${p.value || '100n'}${esrNote}`);
+      const notes = [];
+      if (p.esr && parseSpiceValue(p.esr) > 0) notes.push(`ESR=${p.esr}`);
+      if (p.esl && parseSpiceValue(p.esl) > 0) notes.push(`ESL=${p.esl}`);
+      const cNote = notes.length > 0 ? ` ; ${notes.join(' ')}` : '';
+      lines.push(`${spiceCardName('C', c.name)} ${n[0]} ${n[1]} ${p.value || '100n'}${cNote}`);
     } else if (c.type === 'CWURTH') {
       const cap = resolveWurthCapFromProps(p);
       lines.push(`${spiceSubcktName(c.name)} ${n[0]} ${n[1]} WCAP_${cap.mpn} ; ${cap.series} ${cap.pkg} C=${cap.cLabel.replace(/\s+/g, '')} ESR=${cap.esr} ESL=${cap.esl}`);
@@ -548,9 +551,12 @@ export function updateTopologyAndNetlist() {
       } else {
         const compSample = APP.components.find(c => c.props?.model === mName);
         if (['D', 'DZ', 'DS', 'TVS'].includes(compSample?.type)) {
-          lines.push(`.MODEL ${mName} D(IS=${compSample.props.is || '2.52n'} N=${compSample.props.n || '1.752'} BV=${compSample.props.bv || '100'} RS=${compSample.props.rs || '0.1'})`);
+          const egPart = compSample.props.eg ? ` EG=${compSample.props.eg}` : '';
+          lines.push(`.MODEL ${mName} D(IS=${compSample.props.is || '2.52n'} N=${compSample.props.n || '1.752'} BV=${compSample.props.bv || '100'} RS=${compSample.props.rs || '0.1'}${egPart})`);
         } else if (compSample?.type === 'NPN' || compSample?.type === 'PNP') {
-          lines.push(`.MODEL ${mName} ${compSample.type}(IS=${compSample.props.is || '1e-14'} BF=${compSample.props.bf || '150'})`);
+          const nfPart = compSample.props.nf ? ` NF=${compSample.props.nf}` : '';
+          const brPart = compSample.props.br ? ` BR=${compSample.props.br}` : '';
+          lines.push(`.MODEL ${mName} ${compSample.type}(IS=${compSample.props.is || '1e-14'} BF=${compSample.props.bf || '150'} VAF=${compSample.props.vaf || '100'}${nfPart}${brPart})`);
         } else if (compSample?.type === 'NMOS' || compSample?.type === 'PMOS') {
           lines.push(`.MODEL ${mName} ${compSample.type}(VTO=${compSample.props.vto || (compSample.type === 'NMOS' ? '2.0' : '-2.0')} KP=${compSample.props.kp || '0.5'} LAMBDA=${compSample.props.lambda || '0.01'})`);
         } else if (compSample?.type === 'OPAMP') {
@@ -667,7 +673,17 @@ export function buildCircuitElementsFromSchematic() {
       const sub = APP.spiceSubckts[p.model];
       if (sub) expandSubcktElement(c.name, nodes, sub, p.subcktParams || {});
     } else if (c.type === 'C') {
-      elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: Math.max(1e-15, parseSpiceValue(p.value || '100n')), esr: Math.max(0, parseSpiceValue(p.esr || '0')), vPrev: 0, iPrev: 0 });
+      const modP = APP.spiceModels[p.model]?.params || {};
+      const cVal = Math.max(1e-15, parseSpiceValue(p.value || '100n'));
+      const esrVal = Math.max(0, parseSpiceValue(p.esr || '0'));
+      const eslVal = Math.max(0, parseSpiceValue(p.esl ?? modP.ESL ?? '0'));
+      if (eslVal > 0) {
+        const nEsl = ensureInternalNode(`${c.name}__esl`);
+        elements.push({ type: 'C', name: `${c.name}_C1`, subcktOwner: c.name, n1: nodes[0], n2: nEsl, val: cVal, esr: esrVal, vPrev: 0, iPrev: 0 });
+        elements.push({ type: 'L', name: `${c.name}_Lser`, subcktOwner: c.name, n1: nEsl, n2: nodes[1], val: eslVal, esr: 0, isat: 1e9, branch: branchCount++, iPrev: 0, vPrev: 0 });
+      } else {
+        elements.push({ type: 'C', name: c.name, n1: nodes[0], n2: nodes[1], val: cVal, esr: esrVal, vPrev: 0, iPrev: 0 });
+      }
     } else if (c.type === 'CWURTH') {
       const cap = resolveWurthCapFromProps(p);
       const nA = ensureInternalNode(`${c.name}__wcap_a`);
@@ -809,10 +825,15 @@ export function buildCircuitElementsFromSchematic() {
       if (APP.spiceSubckts[p.model]) {
         expandSubcktElement(c.name, [nodes[0], nodes[1]], APP.spiceSubckts[p.model]);
       } else {
+        const modP = APP.spiceModels[p.model]?.params || {};
+        const egRaw = parseFloat(p.eg ?? modP.EG);
+        const xtiRaw = parseFloat(p.xti ?? modP.XTI);
         elements.push({
           type: 'D', subType: c.type, name: c.name, n1: nodes[0], n2: nodes[1],
           is: parseSpiceValue(p.is || '2.52n'),
           n: parseFloat(p.n) || 1.752,
+          eg: Number.isFinite(egRaw) ? egRaw : (c.type === 'DS' ? 0.69 : 1.11),
+          xti: Number.isFinite(xtiRaw) ? xtiRaw : 3,
           bv: Math.abs(parseSpiceValue(p.bv || '100')),
           ibv: parseSpiceValue(p.ibv || '1m'),
           rs: Math.max(0, parseSpiceValue(p.rs || '0.05')),
@@ -823,9 +844,15 @@ export function buildCircuitElementsFromSchematic() {
       if (APP.spiceSubckts[p.model]) {
         expandSubcktElement(c.name, [nodes[1], nodes[0], nodes[2]], APP.spiceSubckts[p.model]);
       } else {
+        const modP = APP.spiceModels[p.model]?.params || {};
+        const nfRaw = parseFloat(p.nf ?? modP.NF);
+        const brRaw = parseFloat(p.br ?? modP.BR);
         elements.push({
           type: c.type, name: c.name, nB: nodes[0], nC: nodes[1], nE: nodes[2],
           bf: parseFloat(p.bf) || 150,
+          br: Number.isFinite(brRaw) && brRaw > 0 ? brRaw : 1,
+          nf: Number.isFinite(nfRaw) && nfRaw > 0 ? nfRaw : 1,
+          nr: 1,
           is: parseSpiceValue(p.is || '1e-14'),
           vaf: parseSpiceValue(p.vaf || '100')
         });

@@ -636,6 +636,8 @@
           </div>
           <div class="flex flex-wrap bg-[#070a10] p-0.5 rounded-lg border border-lab-border text-xs">
             <button class="cs-tab-btn px-2.5 py-1 rounded-md font-semibold bg-cyan-500/20 text-cyan-300" data-cstype="diode">Diodos / LED / Zener / TVS</button>
+            <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="mosfet">MOSFET</button>
+            <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="bjt">Transistor BJT</button>
             <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="cap">Condensador Electrolítico</button>
             <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="xfmr">Transformador</button>
             <button class="cs-tab-btn px-2.5 py-1 rounded-md text-slate-400 hover:text-white" data-cstype="therm">Termistor NTC / PTC</button>
@@ -664,12 +666,16 @@
                 Abrir Imagen
                 <input type="file" id="csFileInput" accept="image/*" class="hidden">
               </label>
-              <button id="btnCsSampleFwd" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">Muestra LED/Diodo</button>
-              <button id="btnCsSampleZener" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">Muestra Zener</button>
+              <button id="btnCsSampleMbr" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300" title="Carga Fig. 1 (Directa) y Fig. 2 (Inversa) reales del MBR0530">MBR0530 (DS)</button>
+              <button id="btnCsSampleBzx" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-amber-300" title="Carga Fig. 2 (Directa) y Fig. 3 (Ruptura Zener) reales del BZX85C">BZX85C (DZ)</button>
+              <button id="btnCsSample1n4148" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-emerald-300" title="Carga Fig. 5 (Directa) y Fig. 1 (Inversa) reales del 1N4148">1N4148 (D)</button>
+              <button id="btnCsSampleMosfet" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-violet-300">Muestra MOSFET ID(VGS)</button>
+              <button id="btnCsSampleBjt" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-fuchsia-300">Muestra BJT IC(VBE)</button>
               <button id="btnCsSampleTherm" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-cyan-300">Muestra NTC / PTC</button>
               <button id="btnCsSamplePptc" class="hidden px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-amber-300">Muestra 0ZCF (Time-to-Trip)</button>
               <button id="btnCsResetView" class="px-2 py-1 rounded bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300">1:1 Ajustar</button>
-              <label class="flex items-center gap-1 text-slate-300 ml-1 cursor-pointer" title="Ajusta el clic automáticamente al píxel más oscuro/coloreado de la traza">
+              <button id="btnCsUndoPt" title="Elimina el último punto capturado (Ctrl+Z o clic derecho sobre un punto)" class="px-2 py-1 rounded bg-lab-surface hover:bg-red-950/60 border border-lab-border text-red-300">Deshacer punto</button>
+              <label class="flex items-center gap-1 text-slate-300 ml-1 cursor-pointer" title="Ajusta el clic automáticamente al píxel más destacado de la traza">
                 <input type="checkbox" id="csAutoSnap" checked class="accent-cyan-400">
                 <span>Auto-Snap traza</span>
               </label>
@@ -679,7 +685,7 @@
                 <button class="cs-series-btn px-2 py-0.5 rounded bg-pink-500/20 text-pink-300 font-semibold" data-series="fwd">Curva Directa</button>
                 <button class="cs-series-btn px-2 py-0.5 rounded text-slate-400 hover:text-white" data-series="rev">Ruptura Inversa</button>
               </div>
-              <button id="btnCsWizard" class="px-2 py-1 rounded bg-blue-900/60 hover:bg-blue-800 border border-blue-500/50 text-blue-200 font-semibold">Calibrar 4 Puntos</button>
+              <button id="btnCsWizard" title="Calibra en 2 clics: 1) esquina inferior izquierda (X1,Y1), 2) esquina superior derecha (X2,Y2)" class="px-2 py-1 rounded bg-blue-900/60 hover:bg-blue-800 border border-blue-500/50 text-blue-200 font-semibold">Calibrar 2 Esquinas</button>
             </div>
           </div>
 
@@ -698,6 +704,12 @@
             </div>
           </div>
 
+          <!-- Aviso inteligente de escala Lineal vs Log10 -->
+          <div id="csScaleWarnBar" class="hidden px-3 py-1.5 bg-amber-500/15 border-t border-amber-500/40 text-amber-200 text-[11px] flex-wrap items-center justify-between gap-2 shrink-0">
+            <span id="csScaleWarnText" class="leading-tight"></span>
+            <div id="csScaleWarnActions" class="flex items-center gap-1.5 shrink-0"></div>
+          </div>
+
           <!-- Barra inferior calibración y lupa -->
           <div class="px-3 py-2 bg-lab-panel border-t border-lab-border grid grid-cols-1 xl:grid-cols-12 gap-2 items-center shrink-0">
             <div class="xl:col-span-3 flex items-center gap-2">
@@ -711,7 +723,7 @@
               <div class="text-[10px] text-slate-400 space-y-0.5">
                 <div class="font-semibold text-slate-200">Lupa 5x</div>
                 <div>Pan: <span class="text-slate-200">Espacio+Arrastrar</span></div>
-                <div>Zoom: <span class="text-slate-200">Rueda</span></div>
+                <div>Borrar pt: <span class="text-slate-200">Clic der. / Ctrl+Z</span></div>
               </div>
             </div>
             <div class="xl:col-span-9 grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[10px] font-mono">
@@ -774,8 +786,9 @@
           <div id="csPanelDiode" class="space-y-2.5">
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="block text-[10px] text-slate-400 mb-1">Subtipo WebSPICE</label>
+                <label class="block text-[10px] text-slate-400 mb-1">Subtipo WebSPICE <span class="text-amber-400 font-bold">*</span></label>
                 <select id="csDiodeSubType" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 text-xs text-white">
+                  <option value="">-- Selecciona subtipo --</option>
                   <option value="D">Diodo Rectificador / LED (D)</option>
                   <option value="DS">Diodo Schottky (DS)</option>
                   <option value="DZ">Diodo Zener (DZ)</option>
@@ -799,7 +812,7 @@
             </div>
             <div class="bg-lab-surface border border-lab-border rounded-lg p-2 space-y-1.5">
               <div class="flex items-center justify-between text-[11px]">
-                <span class="font-semibold text-pink-300">Puntos capturados (<span id="csDiodePtCount">0</span>)</span>
+                <span id="csDiodePtsLabel" class="font-semibold text-pink-300">Puntos Directa (<span id="csDiodePtCount">0</span>)</span>
                 <div class="flex gap-1.5">
                   <button id="btnCsFitDiode" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 font-semibold">Recalcular</button>
                   <button id="btnCsClearPts" class="px-2 py-0.5 rounded bg-red-950/60 text-red-300 hover:bg-red-900/60">Limpiar</button>
@@ -812,14 +825,111 @@
                 </table>
               </div>
               <div id="csFitSummary" class="text-[10px] font-mono text-cyan-300 bg-[#070a10] border border-lab-border rounded px-2 py-1">Captura al menos 3 puntos en curva directa.</div>
+              <div id="csDiodeWarn" class="hidden text-[10px] text-amber-200 bg-amber-500/15 border border-amber-500/40 rounded px-2 py-1 leading-snug"></div>
             </div>
             <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
               <div><label class="text-slate-400">IS (A)</label><input id="csParIS" type="text" value="1e-14" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
               <div><label class="text-slate-400">N (Ideal.)</label><input id="csParN" type="text" value="1.5" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
               <div><label class="text-slate-400">RS (Ω)</label><input id="csParRS" type="text" value="0.05" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
-              <div><label class="text-slate-400">BV (V)</label><input id="csParBV" type="text" value="5.1" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400" title="Tensión de ruptura inversa o tensión inversa máxima VRRM del datasheet"><span id="csBvLabel">BV (V)</span> <span id="csBvReqBadge" class="hidden text-amber-400 font-bold">*</span></label><input id="csParBV" type="text" value="5.1" placeholder="Ej. 30 (VRRM)" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
               <div><label class="text-slate-400">IBV (A)</label><input id="csParIBV" type="text" value="1m" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
               <div><label class="text-slate-400">EG (eV)</label><input id="csParEG" type="text" value="1.9" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+            </div>
+          </div>
+
+          <!-- PANEL MOSFET (NMOS / PMOS Level-1) -->
+          <div id="csPanelMosfet" class="hidden space-y-2.5">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Canal MOSFET <span class="text-amber-400 font-bold">*</span></label>
+                <select id="csMosPol" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 text-xs text-white">
+                  <option value="">-- Selecciona canal --</option>
+                  <option value="NMOS">Canal N (NMOS)</option>
+                  <option value="PMOS">Canal P (PMOS)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">VDS prueba curva (V)</label>
+                <input id="csMosVdsTest" type="text" value="10" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 font-mono text-xs text-white">
+              </div>
+            </div>
+            <div class="bg-lab-surface border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-violet-300">Puntos ID(VGS) (<span id="csMosPtCount">0</span>)</span>
+                <div class="flex gap-1.5">
+                  <button id="btnCsFitMos" class="px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 hover:bg-violet-500/30 font-semibold">Ajustar Curva</button>
+                  <button id="btnCsClearMosPts" class="px-2 py-0.5 rounded bg-red-950/60 text-red-300 hover:bg-red-900/60">Limpiar</button>
+                </div>
+              </div>
+              <div class="max-h-24 overflow-y-auto border border-lab-border rounded bg-[#070a10]">
+                <table class="w-full text-[10px] font-mono">
+                  <thead class="bg-lab-panel text-slate-400"><tr><th class="px-2 py-1 text-left">#</th><th class="px-2 py-1 text-left">|VGS| (V)</th><th class="px-2 py-1 text-left">|ID| (A)</th><th></th></tr></thead>
+                  <tbody id="csMosPtsBody"></tbody>
+                </table>
+              </div>
+              <div id="csMosFitSummary" class="text-[10px] font-mono text-violet-300 bg-[#070a10] border border-lab-border rounded px-2 py-1">Calibra X = |VGS| (V), Y = |ID| (A) y pincha ≥2 puntos, o usa RDS(on) abajo.</div>
+            </div>
+            <div class="bg-[#070a10] border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="text-[10px] font-semibold text-slate-300">Cálculo rápido desde tabla (sin gráfica)</div>
+              <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+                <div><label class="text-slate-400">RDS(on) (Ω)</label><input id="csMosRdson" type="text" value="50m" class="w-full bg-lab-panel border border-lab-border rounded px-1.5 py-1 text-white"></div>
+                <div><label class="text-slate-400">@ |VGS| (V)</label><input id="csMosVgsOn" type="text" value="10" class="w-full bg-lab-panel border border-lab-border rounded px-1.5 py-1 text-white"></div>
+                <div class="flex items-end"><button id="btnCsMosCalcKp" type="button" class="w-full py-1 rounded bg-violet-500/25 hover:bg-violet-500/35 border border-violet-400/50 text-violet-200 font-semibold">Calcular KP</button></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div><label class="text-slate-400">VTO (V)</label><input id="csMosVto" type="text" value="2.2" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">KP (A/V²)</label><input id="csMosKp" type="text" value="2.5" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">LAMBDA (1/V)</label><input id="csMosLambda" type="text" value="0.01" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+            </div>
+          </div>
+
+          <!-- PANEL TRANSISTOR BJT (NPN / PNP Ebers-Moll) -->
+          <div id="csPanelBjt" class="hidden space-y-2.5">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Tipo BJT <span class="text-amber-400 font-bold">*</span></label>
+                <select id="csBjtPol" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 text-xs text-white">
+                  <option value="">-- Selecciona tipo --</option>
+                  <option value="NPN">Transistor NPN</option>
+                  <option value="PNP">Transistor PNP</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">VCE prueba curva (V)</label>
+                <input id="csBjtVceTest" type="text" value="5" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 font-mono text-xs text-white">
+              </div>
+            </div>
+            <div class="bg-lab-surface border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-fuchsia-300">Puntos IC(VBE) (<span id="csBjtPtCount">0</span>)</span>
+                <div class="flex gap-1.5">
+                  <button id="btnCsFitBjt" class="px-2 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 hover:bg-fuchsia-500/30 font-semibold">Ajustar Curva</button>
+                  <button id="btnCsClearBjtPts" class="px-2 py-0.5 rounded bg-red-950/60 text-red-300 hover:bg-red-900/60">Limpiar</button>
+                </div>
+              </div>
+              <div class="max-h-24 overflow-y-auto border border-lab-border rounded bg-[#070a10]">
+                <table class="w-full text-[10px] font-mono">
+                  <thead class="bg-lab-panel text-slate-400"><tr><th class="px-2 py-1 text-left">#</th><th class="px-2 py-1 text-left">|VBE| (V)</th><th class="px-2 py-1 text-left">|IC| (A)</th><th></th></tr></thead>
+                  <tbody id="csBjtPtsBody"></tbody>
+                </table>
+              </div>
+              <div id="csBjtFitSummary" class="text-[10px] font-mono text-fuchsia-300 bg-[#070a10] border border-lab-border rounded px-2 py-1">Calibra X = |VBE| (V), Y = |IC| (A) y pincha puntos, o calcula IS abajo.</div>
+            </div>
+            <div class="bg-[#070a10] border border-lab-border rounded-lg p-2 space-y-1.5">
+              <div class="text-[10px] font-semibold text-slate-300">Cálculo rápido IS desde tabla (sin gráfica)</div>
+              <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+                <div><label class="text-slate-400">|VBE| (V)</label><input id="csBjtRefVbe" type="text" value="0.7" class="w-full bg-lab-panel border border-lab-border rounded px-1.5 py-1 text-white"></div>
+                <div><label class="text-slate-400">@ |IC| (A)</label><input id="csBjtRefIc" type="text" value="10m" class="w-full bg-lab-panel border border-lab-border rounded px-1.5 py-1 text-white"></div>
+                <div class="flex items-end"><button id="btnCsBjtCalcIs" type="button" class="w-full py-1 rounded bg-fuchsia-500/25 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-200 font-semibold">Calcular IS</button></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div><label class="text-slate-400">IS (A)</label><input id="csBjtIs" type="text" value="14.34f" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400" title="Factor de idealidad de emisor (pendiente IC vs VBE)">NF (Ideal.)</label><input id="csBjtNf" type="text" value="1.0" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">BF (hFE)</label><input id="csBjtBf" type="text" value="200" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">VAF Early (V)</label><input id="csBjtVaf" type="text" value="80" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
+              <div><label class="text-slate-400">BR (Inversa)</label><input id="csBjtBr" type="text" value="4" class="w-full bg-[#070a10] border border-lab-border rounded px-1.5 py-1 text-white"></div>
             </div>
           </div>
 
@@ -859,8 +969,9 @@
           <div id="csPanelTherm" class="hidden space-y-2.5">
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="block text-[10px] text-slate-400 mb-1">Tipo de Termistor</label>
+                <label class="block text-[10px] text-slate-400 mb-1">Tipo de Termistor <span class="text-amber-400 font-bold">*</span></label>
                 <select id="csThermKind" class="w-full bg-[#070a10] border border-lab-border rounded px-2 py-1.5 text-xs text-white">
+                  <option value="">-- Selecciona NTC / PTC --</option>
                   <option value="NTC">NTC (Coeficiente Negativo)</option>
                   <option value="PTC">PTC (Sensor / Conmutación Curie)</option>
                 </select>
@@ -933,11 +1044,30 @@
 
           <!-- VERIFICACIÓN CON SOLVER WEBSPICE -->
           <div class="bg-lab-surface border border-lab-border rounded-lg p-2.5 space-y-2">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="text-[11px] font-bold text-cyan-300">Banco de Pruebas (Solver WebSPICE)</span>
-              <button id="btnCsVerify" class="px-2.5 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px]">Validar Ahora</button>
+              <div class="flex items-center gap-1.5">
+                <label id="csVerifyTempWrap" class="flex items-center gap-1 text-[10px] text-slate-300" title="Temperatura de simulación del banco de pruebas (no recalcula IS, ideal para comprobar curvas a 25°C / 100°C)">
+                  <span>T sim</span>
+                  <input id="csVerifyTempC" type="number" value="25" class="w-16 bg-[#070a10] border border-lab-border rounded px-1.5 py-0.5 font-mono text-[10px] text-amber-300 text-right focus:border-cyan-400 focus:outline-none">
+                  <span>°C</span>
+                </label>
+                <button id="btnCsVerify" class="px-2.5 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px]">Validar Ahora</button>
+              </div>
             </div>
-            <div id="csVerifyStatus" class="text-[10px] font-mono text-slate-400">Pulsa Validar para simular el componente con el motor MNA real.</div>
+            <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
+              <label class="flex items-center gap-1.5 text-emerald-300 cursor-pointer" title="Proyecta la curva real simulada por el solver encima de la captura del datasheet">
+                <input type="checkbox" id="csShowSimOverlay" checked class="accent-emerald-400">
+                <span>Superponer simulación sobre captura</span>
+              </label>
+              <select id="csVerifyMode" class="bg-[#070a10] border border-lab-border rounded px-1.5 py-0.5 text-[10px] text-slate-200 focus:border-emerald-400 focus:outline-none">
+                <option value="auto">Curva: Auto</option>
+                <option value="fwd">Solo Directa</option>
+                <option value="rev_abs">Inversa 1er cuad. (|VR|,|IR|)</option>
+                <option value="both">Ambas (Directa + Inversa)</option>
+              </select>
+            </div>
+            <div id="csVerifyStatus" class="text-[10px] font-mono text-slate-400">Pulsa Validar para simular el componente con el motor MNA real y superponerlo en la imagen.</div>
             <canvas id="csVerifyCanvas" width="380" height="150" class="w-full h-[150px] bg-[#070a10] border border-lab-border rounded block"></canvas>
           </div>
 
@@ -1249,22 +1379,22 @@
     "./js/components.js": "./js/components.js?v=20261216m",
     "./js/wurth-caps.js": "./js/wurth-caps.js?v=20261216m",
     "./js/csv-source.js": "./js/csv-source.js?v=20261216m",
-    "./js/spice-parser.js": "./js/spice-parser.js?v=20261216m",
+    "./js/spice-parser.js": "./js/spice-parser.js?v=20261219i",
     "./js/solver.js": "./js/solver.js?v=20261216m",
-    "./js/topology.js": "./js/topology.js?v=20261216m",
+    "./js/topology.js": "./js/topology.js?v=20261219i",
     "./js/schematic.js": "./js/schematic.js?v=20261216m",
     "./js/math-channel.js": "./js/math-channel.js?v=20261216m",
     "./js/scope.js": "./js/scope.js?v=20261216m",
     "./js/signal-advisor.js": "./js/signal-advisor.js?v=20261216m",
     "./js/presets.js": "./js/presets.js?v=20261216m",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261216m",
-    "./js/component-studio.js": "./js/component-studio.js?v=20261216m",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261219g",
+    "./js/component-studio.js": "./js/component-studio.js?v=20261219i",
     "./js/share-link.js": "./js/share-link.js?v=20261216m",
     "./js/optimizer.js": "./js/optimizer.js?v=20261216m",
-    "./js/main.js": "./js/main.js?v=20261216m"
+    "./js/main.js": "./js/main.js?v=20261219i"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261216m"></script>
+<script type="module" src="./js/main.js?v=20261219i"></script>
 </body>
 </html>

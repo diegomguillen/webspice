@@ -175,6 +175,27 @@ export function fitShockleyWeightedLM(rawPoints, tempC = 27) {
 }
 
 /**
+ * Convierte la corriente de saturación IS extraída a temperatura `tempC` (°C)
+ * a su valor normalizado a TNOM = 27 °C (300.15 K), tal como exige el estándar SPICE
+ * y el motor `evalDiode` de WebSPICE.
+ */
+export function convertDiodeIsToTnom(isAtTemp, tempC = 27, n = 1.0, eg = 1.11, xti = 3) {
+  if (!Number.isFinite(isAtTemp) || isAtTemp <= 0) return 1e-14;
+  const tNomK = 300.15;
+  const tCurK = (Number.isFinite(tempC) ? tempC : 27) + 273.15;
+  if (Math.abs(tCurK - tNomK) <= 0.1) return isAtTemp;
+  const nSafe = Math.max(0.2, Number(n) || 1.0);
+  const egSafe = Number.isFinite(eg) ? eg : 1.11;
+  const vt = getThermalVoltage(tempC);
+  const nVt = nSafe * vt;
+  const ratio = tCurK / tNomK;
+  const expArg = Math.max(-70, Math.min(70, (ratio - 1) * (egSafe / nVt)));
+  const thermalFactor = Math.pow(ratio, xti / nSafe) * Math.exp(expArg);
+  if (!Number.isFinite(thermalFactor) || thermalFactor <= 0) return isAtTemp;
+  return Math.max(1e-22, Math.min(1e-1, isAtTemp / thermalFactor));
+}
+
+/**
  * Extrae BV e IBV de puntos digitalizados en ruptura inversa (Zener/TVS).
  */
 export function fitReverseBreakdown(rawPoints) {
@@ -637,4 +658,196 @@ export function buildPptcModelText({
     `R_COLD 1 2 ${formatSpiceCompact(rCold)}`,
     `.ENDS ${cleanName}`
   ].join('\n');
+}
+
+/**
+ * Detecta si un eje calibrado en escala Lineal abarca >= 1 década con extremos positivos
+ * (patrón clásico de gráfica logarítmica olvidada en Lineal).
+ */
+export function detectSuspiciousLinearScale(v1, v2, scale = 'linear') {
+  if (scale !== 'linear') return { suspicious: false, ratio: 1, decades: 0 };
+  if (!Number.isFinite(v1) || !Number.isFinite(v2) || v1 <= 0 || v2 <= 0) {
+    return { suspicious: false, ratio: 1, decades: 0 };
+  }
+  const ratio = Math.max(v2 / v1, v1 / v2);
+  const decades = Math.log10(ratio);
+  return { suspicious: ratio >= 49.9, ratio, decades };
+}
+
+/**
+ * Calcula KP (A/V²) de un MOSFET Level-1 a partir de VGS(th) y RDS(on) medido a VGS_test.
+ * En zona lineal (VDS pequeño): RDS(on) ≈ 1 / (KP * (|VGS_test| - |VTO|)).
+ */
+export function computeMosfetKpFromRdson(vto, rdsOn, vgsTest) {
+  const overdrive = Math.abs(vgsTest) - Math.abs(vto);
+  if (!Number.isFinite(rdsOn) || rdsOn <= 0 || !Number.isFinite(overdrive) || overdrive <= 0.05) {
+    return null;
+  }
+  return 1 / (rdsOn * overdrive);
+}
+
+/**
+ * Ajusta parámetros Level-1 (VTO, KP) de un MOSFET desde puntos de su curva de transferencia ID(VGS)
+ * usando regresión lineal exacta sobre sqrt(|ID|) = a * |VGS| + b.
+ */
+export function fitMosfetTransfer(rawPoints, { pol = 'NMOS', vdsTest = 10, lambda = 0.01 } = {}) {
+  const valid = (rawPoints || [])
+    .map(p => ({ vgs: Math.abs(p.vgs ?? p.V ?? p.x), id: Math.abs(p.id ?? p.I ?? p.y) }))
+    .filter(p => Number.isFinite(p.vgs) && Number.isFinite(p.id) && p.vgs > 0 && p.id > 0)
+    .sort((a, b) => a.vgs - b.vgs);
+  if (valid.length < 2) return null;
+
+  const n = valid.length;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const p of valid) {
+    const x = p.vgs;
+    const y = Math.sqrt(p.id);
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+  }
+  const denom = n * sxx - sx * sx;
+  if (Math.abs(denom) < 1e-18) return null;
+
+  const slope = (n * sxy - sx * sy) / denom;
+  if (slope <= 1e-9) return null;
+  const intercept = (sy - slope * sx) / n;
+  const vtoMag = Math.max(0.1, Math.min(15, -intercept / slope));
+  const lamFactor = 1 + Math.max(0, lambda) * Math.max(0, Math.abs(vdsTest));
+  const kp = Math.max(1e-5, (2 * slope * slope) / lamFactor);
+
+  // Calcular RMSE en corriente y error RMS porcentual
+  let sse = 0;
+  let ssePct = 0;
+  for (const p of valid) {
+    const ov = Math.max(0, p.vgs - vtoMag);
+    const idPred = 0.5 * kp * ov * ov * lamFactor;
+    const diff = idPred - p.id;
+    sse += diff * diff;
+    const rel = diff / Math.max(1e-9, p.id);
+    ssePct += rel * rel;
+  }
+  const rmseI = Math.sqrt(sse / n);
+  const rmsErrPct = Math.sqrt(ssePct / n) * 100;
+  const vto = pol === 'PMOS' ? -vtoMag : vtoMag;
+  return { vto, kp, lambda: Math.max(0, lambda), rmseI, rmsErrPct, count: n };
+}
+
+export function buildMosfetModelText({
+  name,
+  pol = 'NMOS',
+  vto = 2.0,
+  kp = 1.0,
+  lambda = 0.01,
+  rthJa = null,
+  externalLib = false
+}) {
+  const kind = pol === 'PMOS' ? 'PMOS' : 'NMOS';
+  const cleanName = sanitizeSpiceName(name, kind === 'PMOS' ? 'PMOS_CUSTOM' : 'NMOS_CUSTOM');
+  const vtoSigned = kind === 'PMOS' ? -Math.abs(vto) : Math.abs(vto);
+  const params = [
+    `VTO=${Number(vtoSigned).toFixed(3)}`,
+    `KP=${formatSpiceCompact(Math.max(1e-5, kp))}`,
+    `LAMBDA=${Number(Math.max(0, lambda)).toFixed(4)}`
+  ];
+  if (!externalLib && Number.isFinite(rthJa) && rthJa > 0) {
+    params.push(`RTHJA=${formatSpiceCompact(rthJa)}`);
+  }
+  const line = `.MODEL ${cleanName} ${kind}(${params.join(' ')})`;
+  if (!externalLib) return line;
+  return `* WebSPICE Component Studio — ${kind} Level-1 Model\n${line}`;
+}
+
+/**
+ * Calcula IS de un BJT Ebers-Moll a partir de un punto típico (VBE, IC) a temperatura tempC.
+ */
+export function computeBjtIsFromPoint(vbe, ic, tempC = 25, nf = 1.0) {
+  const v = Math.abs(vbe);
+  const i = Math.abs(ic);
+  if (!Number.isFinite(v) || !Number.isFinite(i) || v <= 0.05 || i <= 0) return null;
+  const nfSafe = Math.max(0.5, Math.min(3.0, Number(nf) || 1.0));
+  const nVt = nfSafe * getThermalVoltage(tempC);
+  const expArg = Math.min(700, v / nVt);
+  const denom = Math.exp(expArg) - 1;
+  if (denom <= 0) return null;
+  return Math.max(1e-22, Math.min(1e-6, i / denom));
+}
+
+/**
+ * Ajusta IS y NF de un BJT (modelo Ebers-Moll) a partir de puntos capturados en curva IC(VBE).
+ */
+export function fitBjtTransfer(rawPoints, tempC = 25) {
+  const valid = (rawPoints || [])
+    .map(p => ({ vbe: Math.abs(p.vbe ?? p.V ?? p.x), ic: Math.abs(p.ic ?? p.I ?? p.y) }))
+    .filter(p => Number.isFinite(p.vbe) && Number.isFinite(p.ic) && p.vbe > 0.1 && p.ic > 0)
+    .sort((a, b) => a.vbe - b.vbe);
+  if (valid.length < 1) return null;
+
+  const vt = getThermalVoltage(tempC);
+  let nf = 1.0;
+  if (valid.length >= 2) {
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const p of valid) {
+      const x = Math.log(p.ic);
+      const y = p.vbe;
+      sx += x; sy += y; sxx += x * x; sxy += x * y;
+    }
+    const denom = valid.length * sxx - sx * sx;
+    if (Math.abs(denom) > 1e-12) {
+      const slope = (valid.length * sxy - sx * sy) / denom;
+      if (Number.isFinite(slope) && slope > 0) {
+        nf = Math.max(0.7, Math.min(2.5, slope / vt));
+      }
+    }
+  }
+
+  const nVt = nf * vt;
+  const lnIsVals = valid.map(p => Math.log(p.ic) - p.vbe / nVt);
+  const meanLnIs = lnIsVals.reduce((a, b) => a + b, 0) / lnIsVals.length;
+  const is = Math.max(1e-22, Math.min(1e-6, Math.exp(meanLnIs)));
+
+  let sseLog = 0;
+  let sseV = 0;
+  for (const p of valid) {
+    const icPred = is * (Math.exp(Math.min(700, p.vbe / nVt)) - 1);
+    const d = Math.log10(Math.max(1e-18, icPred)) - Math.log10(p.ic);
+    sseLog += d * d;
+    const vbePred = nVt * Math.log(p.ic / is + 1);
+    const dv = vbePred - p.vbe;
+    sseV += dv * dv;
+  }
+  const rmseDec = Math.sqrt(sseLog / valid.length);
+  const rmseV = Math.sqrt(sseV / valid.length);
+
+  return { is, nf, nfEst: nf, rmseDec, rmseV, count: valid.length };
+}
+
+export function buildBjtModelText({
+  name,
+  pol = 'NPN',
+  is = 1e-14,
+  nf = 1.0,
+  bf = 200,
+  vaf = 80,
+  br = 4,
+  rthJa = null,
+  externalLib = false
+}) {
+  const kind = pol === 'PNP' ? 'PNP' : 'NPN';
+  const cleanName = sanitizeSpiceName(name, kind === 'PNP' ? 'PNP_CUSTOM' : 'NPN_CUSTOM');
+  const nfSafe = Math.max(0.5, Math.min(3.0, Number(nf) || 1.0));
+  const params = [
+    `IS=${Math.max(1e-22, is).toExponential(3)}`,
+    `NF=${nfSafe.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}`,
+    `BF=${Math.max(1, Number(bf) || 100).toFixed(1).replace(/\.0$/, '')}`,
+    `VAF=${Math.max(5, Number(vaf) || 80).toFixed(1).replace(/\.0$/, '')}`,
+    `BR=${Math.max(0.1, Number(br) || 4).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}`
+  ];
+  if (!externalLib && Number.isFinite(rthJa) && rthJa > 0) {
+    params.push(`RTHJA=${formatSpiceCompact(rthJa)}`);
+  }
+  const line = `.MODEL ${cleanName} ${kind}(${params.join(' ')})`;
+  if (!externalLib) return line;
+  return `* WebSPICE Component Studio — ${kind} Ebers-Moll Model\n${line}`;
 }
