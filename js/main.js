@@ -13,6 +13,7 @@ import { scopeCanvas, renderOscilloscope } from './scope.js';
 import { evaluateMathProbes, getAvailableSignalTokens } from './math-channel.js';
 import { PRESET_CIRCUITS } from './presets.js';
 import { initComponentStudio } from './component-studio.js';
+import { initComponentChecker, isComponentCheckable } from './component-checker.js';
 import { formatSpiceCompact } from './component-studio-math.js';
 import { extractProbeMetric, optimizeComponentValue } from './optimizer.js';
 import { buildCsvWaveform, buildCsvIvCurve } from './csv-source.js';
@@ -310,10 +311,15 @@ function renderParsedModelsCatalog() {
     const warnHtml = s.pinWarning
       ? `<div class="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5 mt-1 leading-tight">⚠ ${escapeHtml(s.pinWarning)}</div>`
       : '';
+    const canCheckSub = !s.isHelperSubckt && ['D', 'DS', 'DZ', 'TVS', 'NPN', 'PNP', 'NMOS', 'PMOS'].includes(s.compatType);
+    const checkSubBtn = canCheckSub
+      ? `<button class="btn-check-lib px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[10px] leading-none transition" title="Comprobar curva característica en el solver">⚡</button>`
+      : '';
     card.innerHTML = `
       <div class="flex items-center justify-between gap-1">
         <span class="font-bold text-purple-300 truncate">${escapeHtml(s.name)}</span>
         <div class="flex items-center gap-1 shrink-0">
+          ${checkSubBtn}
           <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 border border-purple-500/40">${s.isHelperSubckt ? 'Auxiliar' : (s.isOthers ? 'Others' : (s.compatType === 'SUBCKT' ? `IC ${s.pins.length}P` : '.SUBCKT ' + (s.compatType || s.pins.length + 'P')))}</span>
           <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
         </div>
@@ -321,6 +327,13 @@ function renderParsedModelsCatalog() {
       <div class="text-[10px] text-slate-400 truncate">${s.lines.length} elem. · <span class="${pinBadgeColor} font-mono">Pines: ${escapeHtml(pinSummaryText)}</span></div>
       ${warnHtml}
     `;
+    const subCheckEl = card.querySelector('.btn-check-lib');
+    if (subCheckEl) {
+      subCheckEl.addEventListener('click', e => {
+        e.stopPropagation();
+        componentChecker.openForSubckt(s);
+      });
+    }
     card.querySelector('.btn-del-lib').addEventListener('click', e => {
       e.stopPropagation();
       deleteLibraryEntry(s.name, true);
@@ -334,16 +347,27 @@ function renderParsedModelsCatalog() {
     const paramSummary = Object.entries(m.params).map(([k, v]) => `${k}=${v}`).join(' ');
     const card = document.createElement('div');
     card.className = `bg-lab-surface/80 border ${isActive ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-lab-border hover:border-cyan-500/50'} rounded-lg p-2 space-y-0.5 cursor-pointer transition`;
+    const checkModBtn = isComponentCheckable(m.type)
+      ? `<button class="btn-check-lib px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[10px] leading-none transition" title="Comprobar curva característica en el solver">⚡</button>`
+      : '';
     card.innerHTML = `
       <div class="flex items-center justify-between gap-1">
         <span class="font-bold text-cyan-300 truncate">${m.name}</span>
         <div class="flex items-center gap-1 shrink-0">
+          ${checkModBtn}
           <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700">${m.type}</span>
           <button class="btn-del-lib px-1 text-slate-400 hover:text-red-400 font-bold leading-none" title="Eliminar del catálogo">&times;</button>
         </div>
       </div>
       <div class="text-[10px] text-slate-400 truncate" title="${paramSummary}">${paramSummary}</div>
     `;
+    const modCheckEl = card.querySelector('.btn-check-lib');
+    if (modCheckEl) {
+      modCheckEl.addEventListener('click', e => {
+        e.stopPropagation();
+        componentChecker.openForModel(m);
+      });
+    }
     card.querySelector('.btn-del-lib').addEventListener('click', e => {
       e.stopPropagation();
       deleteLibraryEntry(m.name, false);
@@ -1014,6 +1038,16 @@ function renderPropertyInspector() {
   document.getElementById('propCompNodes').textContent = `Nodos: ${nodeLabels}`;
 
   fieldsBox.innerHTML = '';
+
+  if (isComponentCheckable(comp.type)) {
+    const checkBtn = document.createElement('button');
+    checkBtn.type = 'button';
+    checkBtn.className = 'w-full py-1.5 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition';
+    checkBtn.innerHTML = '<span>⚡</span><span>Comprobar / Curva</span>';
+    checkBtn.title = 'Abrir trazador de curvas aislado con el solver real sin alterar tu esquema';
+    checkBtn.addEventListener('click', () => componentChecker.openForComponent(comp));
+    fieldsBox.appendChild(checkBtn);
+  }
 
   const addField = (label, key, type = 'text', options = []) => {
     const wrap = document.createElement('div');
@@ -3661,6 +3695,10 @@ document.getElementById('btnImportJSON').addEventListener('click', () => {
     return;
   }
   importCircuitFromJsonText(raw);
+});
+
+const componentChecker = initComponentChecker({
+  onNotify: (msg, isErr) => showToast(msg, isErr)
 });
 
 initComponentStudio({

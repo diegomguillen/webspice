@@ -292,6 +292,14 @@ export function evalBjtEbersMoll(el, vB, vC, vE, Vt) {
   const nVtF = nf * Vt;
   const nVtR = nr * Vt;
 
+  const tNomK = 300.15;
+  const tCurK = (Vt * 1.602176634e-19) / 1.380649e-23;
+  const eg = el.eg ?? 1.11;
+  const xti = el.xti ?? 3;
+  const isTemp = (Math.abs(tCurK - tNomK) > 0.1)
+    ? el.is * Math.pow(tCurK / tNomK, xti) * Math.exp((tCurK / tNomK - 1) * (eg / Vt))
+    : el.is;
+
   const vbeRaw = pol * (vB - vE);
   const vbcRaw = pol * (vB - vC);
   const vbe = vbeRaw > 0.9 ? 0.9 + Math.log(1 + (vbeRaw - 0.9) / nVtF) * nVtF : Math.max(-40 * nVtF, vbeRaw);
@@ -300,14 +308,14 @@ export function evalBjtEbersMoll(el, vB, vC, vE, Vt) {
 
   const expBE = Math.exp(vbe / nVtF);
   const expBC = Math.exp(vbc / nVtR);
-  const iF = el.is * (expBE - 1);
-  const iR = el.is * (expBC - 1);
+  const iF = isTemp * (expBE - 1);
+  const iR = isTemp * (expBC - 1);
   const early = 1 + Math.max(0, vce) / el.vaf;
 
   const dVbeScale = vbeRaw > 0.9 ? (1 / (1 + (vbeRaw - 0.9) / nVtF)) : 1;
   const dVbcScale = vbcRaw > 0.9 ? (1 / (1 + (vbcRaw - 0.9) / nVtR)) : 1;
-  const gF = (el.is / nVtF) * expBE * dVbeScale;
-  const gR = (el.is / nVtR) * expBC * dVbcScale;
+  const gF = (isTemp / nVtF) * expBE * dVbeScale;
+  const gR = (isTemp / nVtR) * expBC * dVbcScale;
   const gpi = gF / el.bf + 1e-11;
   const gmu = gR / br + 1e-11;
   const gm = gF * early;

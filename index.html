@@ -1371,6 +1371,96 @@
   </div>
 </div>
 
+<!-- MODAL TRAZADOR DE CURVAS / COMPROBADOR RÁPIDO DE COMPONENTES -->
+<div id="componentCheckerModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+  <div class="bg-lab-panel border border-lab-border rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <div class="px-5 py-3 border-b border-lab-border flex items-center justify-between gap-3 bg-lab-surface/60">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-amber-300 text-sm">⚡</span>
+          <h3 id="ccTitle" class="font-bold text-white text-sm truncate">Comprobador de Componente</h3>
+          <span id="ccStatusBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-500/40 text-emerald-300">✓ Modelo coherente</span>
+        </div>
+        <p id="ccSubtitle" class="text-[11px] text-slate-400 mt-0.5 truncate">Ensayo aislado con el solver MNA real</p>
+      </div>
+      <button id="btnCloseComponentChecker" type="button" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+    </div>
+
+    <div class="p-4 overflow-y-auto space-y-3">
+      <!-- Barra de modos y escalas X / Y independientes -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-[#070a10] border border-lab-border rounded-xl px-3 py-2">
+        <div id="ccModeTabs" class="flex flex-wrap items-center gap-1"></div>
+        <div class="flex flex-wrap items-center gap-2 text-[11px]">
+          <label class="flex items-center gap-1.5 text-slate-300">
+            <span class="text-slate-400 font-medium">Eje X:</span>
+            <select id="ccScaleX" class="bg-lab-surface border border-lab-border rounded-md px-2 py-1 text-[11px] font-mono text-cyan-200 focus:border-cyan-400 focus:outline-none cursor-pointer">
+              <option value="linear">Lineal</option>
+              <option value="log">Log10</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1.5 text-slate-300">
+            <span class="text-slate-400 font-medium">Eje Y:</span>
+            <select id="ccScaleY" class="bg-lab-surface border border-lab-border rounded-md px-2 py-1 text-[11px] font-mono text-cyan-200 focus:border-cyan-400 focus:outline-none cursor-pointer">
+              <option value="linear">Lineal</option>
+              <option value="log">Log10</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <!-- Barra de rango manual del eje X y cursor exacto (Ir a X) -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-[#070a10] border border-lab-border rounded-xl px-3 py-2 text-[11px]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-slate-400 font-medium">Rango X:</span>
+          <input id="ccRangeXMin" type="text" placeholder="Auto" title="Límite inferior del eje X (admite sufijos SPICE: 500m, 10k, 1Meg)" class="w-20 bg-lab-surface border border-lab-border rounded-md px-2 py-1 text-[11px] font-mono text-white focus:border-cyan-400 focus:outline-none">
+          <span class="text-slate-500">–</span>
+          <input id="ccRangeXMax" type="text" placeholder="Auto" title="Límite superior del eje X (admite sufijos SPICE: 850m, 10Meg)" class="w-20 bg-lab-surface border border-lab-border rounded-md px-2 py-1 text-[11px] font-mono text-white focus:border-cyan-400 focus:outline-none">
+          <span id="ccRangeXUnit" class="text-[10px] font-mono text-slate-400">V</span>
+          <button id="btnCcApplyRange" type="button" class="px-2 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-medium transition">Aplicar</button>
+          <button id="btnCcResetRange" type="button" class="px-2 py-1 rounded-md bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-300 transition" title="Restaurar rango automático completo">Auto</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-slate-400 font-medium">Ir a X:</span>
+          <input id="ccGoToX" type="text" placeholder="Ej: 800m" title="Introduce un valor del eje X para fijar el cursor y leer las curvas (admite sufijos SPICE)" class="w-24 bg-lab-surface border border-lab-border rounded-md px-2 py-1 text-[11px] font-mono text-amber-200 focus:border-amber-400 focus:outline-none">
+          <button id="btnCcGoToX" type="button" class="px-2 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-medium transition">Ir</button>
+          <button id="btnCcClearCursor" type="button" class="px-1.5 py-1 rounded-md bg-lab-surface hover:bg-slate-800 border border-lab-border text-slate-400 hover:text-white transition hidden" title="Soltar cursor fijado">&times;</button>
+        </div>
+      </div>
+
+      <div id="ccScaleHint" class="hidden text-[10.5px] text-amber-300 font-mono px-1"></div>
+
+      <!-- Gráfica interactiva -->
+      <div class="rounded-xl overflow-hidden border border-lab-border bg-[#070a10]">
+        <canvas id="ccCanvas" class="w-full h-[310px] block cursor-crosshair"></canvas>
+      </div>
+
+      <!-- Métricas medidas -->
+      <div id="ccMetrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+
+      <!-- Auditoría de sanidad -->
+      <div id="ccWarnings" class="space-y-1.5"></div>
+
+      <!-- Definición .MODEL / .SUBCKT simulada -->
+      <div class="rounded-lg bg-[#070a10] border border-lab-border px-3 py-2 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Modelo simulado</div>
+          <div id="ccModelLine" class="text-[11px] font-mono text-cyan-200 break-all mt-0.5">—</div>
+        </div>
+        <button id="btnCcCopyModel" type="button" class="shrink-0 px-2.5 py-1 rounded-md bg-lab-surface hover:bg-slate-800 border border-lab-border text-[11px] text-slate-200 transition">
+          Copiar
+        </button>
+      </div>
+    </div>
+
+    <div class="px-5 py-2.5 border-t border-lab-border bg-lab-surface/40 flex items-center justify-between gap-2">
+      <span class="text-[10.5px] text-slate-400">Pasa el cursor o haz clic para fijar X · Usa Rango X para ganar resolución · Tu esquema no se modifica.</span>
+      <button id="btnDoneComponentChecker" type="button" class="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition">
+        Cerrar
+      </button>
+    </div>
+  </div>
+</div>
+
 <script type="importmap">
 {
   "imports": {
@@ -1380,21 +1470,22 @@
     "./js/wurth-caps.js": "./js/wurth-caps.js?v=20261216m",
     "./js/csv-source.js": "./js/csv-source.js?v=20261216m",
     "./js/spice-parser.js": "./js/spice-parser.js?v=20261219i",
-    "./js/solver.js": "./js/solver.js?v=20261216m",
+    "./js/solver.js": "./js/solver.js?v=20261219k",
     "./js/topology.js": "./js/topology.js?v=20261219i",
     "./js/schematic.js": "./js/schematic.js?v=20261216m",
     "./js/math-channel.js": "./js/math-channel.js?v=20261216m",
     "./js/scope.js": "./js/scope.js?v=20261216m",
     "./js/signal-advisor.js": "./js/signal-advisor.js?v=20261216m",
     "./js/presets.js": "./js/presets.js?v=20261216m",
-    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261219g",
+    "./js/component-studio-math.js": "./js/component-studio-math.js?v=20261219k",
     "./js/component-studio.js": "./js/component-studio.js?v=20261219i",
+    "./js/component-checker.js": "./js/component-checker.js?v=20261219l",
     "./js/share-link.js": "./js/share-link.js?v=20261216m",
     "./js/optimizer.js": "./js/optimizer.js?v=20261216m",
-    "./js/main.js": "./js/main.js?v=20261219i"
+    "./js/main.js": "./js/main.js?v=20261219j"
   }
 }
 </script>
-<script type="module" src="./js/main.js?v=20261219i"></script>
+<script type="module" src="./js/main.js?v=20261219j"></script>
 </body>
 </html>

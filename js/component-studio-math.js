@@ -760,7 +760,20 @@ export function buildMosfetModelText({
 }
 
 /**
- * Calcula IS de un BJT Ebers-Moll a partir de un punto típico (VBE, IC) a temperatura tempC.
+ * Convierte IS(tempC) de un BJT al valor nominal SPICE IS(TNOM=27°C) con EG=1.11 eV, XTI=3.
+ */
+export function convertBjtIsToTnom(isAtTemp, tempC = 25, eg = 1.11, xti = 3) {
+  const tNomK = 300.15;
+  const tCurK = (Number.isFinite(tempC) ? tempC : 25) + 273.15;
+  if (Math.abs(tCurK - tNomK) <= 0.1) return isAtTemp;
+  const vt = getThermalVoltage(tCurK - 273.15);
+  const factor = Math.pow(tCurK / tNomK, xti) * Math.exp((tCurK / tNomK - 1) * (eg / vt));
+  if (!Number.isFinite(factor) || factor <= 0) return isAtTemp;
+  return Math.max(1e-22, Math.min(1e-6, isAtTemp / factor));
+}
+
+/**
+ * Calcula IS(TNOM=27°C) de un BJT Ebers-Moll a partir de un punto típico (VBE, IC) a temperatura tempC.
  */
 export function computeBjtIsFromPoint(vbe, ic, tempC = 25, nf = 1.0) {
   const v = Math.abs(vbe);
@@ -771,11 +784,12 @@ export function computeBjtIsFromPoint(vbe, ic, tempC = 25, nf = 1.0) {
   const expArg = Math.min(700, v / nVt);
   const denom = Math.exp(expArg) - 1;
   if (denom <= 0) return null;
-  return Math.max(1e-22, Math.min(1e-6, i / denom));
+  const isAtTemp = Math.max(1e-22, Math.min(1e-6, i / denom));
+  return convertBjtIsToTnom(isAtTemp, tempC);
 }
 
 /**
- * Ajusta IS y NF de un BJT (modelo Ebers-Moll) a partir de puntos capturados en curva IC(VBE).
+ * Ajusta IS(TNOM=27°C) y NF de un BJT (modelo Ebers-Moll) a partir de puntos capturados en curva IC(VBE).
  */
 export function fitBjtTransfer(rawPoints, tempC = 25) {
   const valid = (rawPoints || [])
@@ -805,22 +819,23 @@ export function fitBjtTransfer(rawPoints, tempC = 25) {
   const nVt = nf * vt;
   const lnIsVals = valid.map(p => Math.log(p.ic) - p.vbe / nVt);
   const meanLnIs = lnIsVals.reduce((a, b) => a + b, 0) / lnIsVals.length;
-  const is = Math.max(1e-22, Math.min(1e-6, Math.exp(meanLnIs)));
+  const isAtTemp = Math.max(1e-22, Math.min(1e-6, Math.exp(meanLnIs)));
 
   let sseLog = 0;
   let sseV = 0;
   for (const p of valid) {
-    const icPred = is * (Math.exp(Math.min(700, p.vbe / nVt)) - 1);
+    const icPred = isAtTemp * (Math.exp(Math.min(700, p.vbe / nVt)) - 1);
     const d = Math.log10(Math.max(1e-18, icPred)) - Math.log10(p.ic);
     sseLog += d * d;
-    const vbePred = nVt * Math.log(p.ic / is + 1);
+    const vbePred = nVt * Math.log(p.ic / isAtTemp + 1);
     const dv = vbePred - p.vbe;
     sseV += dv * dv;
   }
   const rmseDec = Math.sqrt(sseLog / valid.length);
   const rmseV = Math.sqrt(sseV / valid.length);
+  const is = convertBjtIsToTnom(isAtTemp, tempC);
 
-  return { is, nf, nfEst: nf, rmseDec, rmseV, count: valid.length };
+  return { is, isAtTemp, nf, nfEst: nf, rmseDec, rmseV, count: valid.length };
 }
 
 export function buildBjtModelText({

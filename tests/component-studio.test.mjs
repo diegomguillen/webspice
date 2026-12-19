@@ -18,6 +18,7 @@ import {
   fitMosfetTransfer,
   buildMosfetModelText,
   computeBjtIsFromPoint,
+  convertBjtIsToTnom,
   fitBjtTransfer,
   buildBjtModelText
 } from '../js/component-studio-math.js';
@@ -204,17 +205,19 @@ test('Component Studio: ajuste BJT NPN/PNP, cálculo rápido IS y verificación 
   const vt = getThermalVoltage(tempC);
   const isTrue = 2.5e-14;
 
-  // 1. Cálculo rápido IS desde un punto (VBE, IC)
+  // 1. Cálculo rápido IS(TNOM=27°C) desde un punto (VBE, IC) a 25°C
   const icRef = isTrue * (Math.exp(0.7 / vt) - 1);
   const isCalc = computeBjtIsFromPoint(0.7, icRef, tempC);
-  assert.ok(Math.abs(isCalc - isTrue) / isTrue < 1e-4);
+  const isTrueTnom = convertBjtIsToTnom(isTrue, tempC);
+  assert.ok(Math.abs(isCalc - isTrueTnom) / isTrueTnom < 1e-4);
 
   // 2. Ajuste de curva IC(VBE) sobre 4 décadas
   const vbes = [0.50, 0.56, 0.62, 0.68, 0.74];
   const pts = vbes.map(vbe => ({ vbe, ic: isTrue * (Math.exp(vbe / vt) - 1) }));
   const fit = fitBjtTransfer(pts, tempC);
   assert.ok(fit !== null);
-  assert.ok(Math.abs(fit.is - isTrue) / isTrue < 0.02, `IS esperado ${isTrue}, obtenido ${fit.is}`);
+  assert.ok(Math.abs(fit.isAtTemp - isTrue) / isTrue < 0.02, `IS(25°C) esperado ${isTrue}, obtenido ${fit.isAtTemp}`);
+  assert.ok(Math.abs(fit.is - isTrueTnom) / isTrueTnom < 0.02, `IS(27°C) esperado ${isTrueTnom}, obtenido ${fit.is}`);
   assert.ok(fit.rmseV < 1e-3);
 
   // 3. Generación .MODEL NPN + simulación .DC en solver WebSPICE
@@ -233,7 +236,7 @@ test('Component Studio: ajuste BJT NPN/PNP, cálculo rápido IS y verificación 
   assert.ok(Math.abs(icSim07 - expectedIc07) / expectedIc07 < 0.05, `NPN IC@0.7V esperado ${expectedIc07.toExponential(2)}, obtenido ${icSim07.toExponential(2)}`);
 
   // 4. Verificación PNP con polarización del banco de pruebas (Vce 0 c, Vbe 0 b)
-  const modPnp = buildBjtModelText({ name: 'PNP_TEST', pol: 'PNP', is: isTrue, bf: 180, vaf: 80, br: 4, rthJa: 200 });
+  const modPnp = buildBjtModelText({ name: 'PNP_TEST', pol: 'PNP', is: fit.is, bf: 180, vaf: 80, br: 4, rthJa: 200 });
   const netPnp = `Vce 0 c DC 5\nVbe 0 b DC 0\nQ1 c b 0 PNP_TEST\n${modPnp}\n.DC Vbe 0.5 0.75 0.05\n.END`;
   const simPnp = runCircuitAnalysis(parseNetlistTextToCircuit(netPnp).circuit, {
     simType: 'DC', dcSource: 'Vbe', dcStart: '0.5', dcStop: '0.75', dcStep: '0.05', ambientTempC: tempC
